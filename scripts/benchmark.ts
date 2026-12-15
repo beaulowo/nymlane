@@ -246,8 +246,8 @@ async function main(): Promise<number> {
     }
   };
 
-  const rpcWatched = new URL(BSC_MAINNET.rpcUrl).host;
-  const rpcTestnet = new URL(BSC_TESTNET.rpcUrl).host;
+  const rpcWatched = new URL(BSC_MAINNET.rpcUrl).hostname;
+  const rpcTestnet = new URL(BSC_TESTNET.rpcUrl).hostname;
   attempt('fetch', `https://${rpcWatched}`, () => {
     void globalThis.fetch(BSC_MAINNET.rpcUrl);
   });

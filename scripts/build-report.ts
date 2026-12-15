@@ -524,7 +524,7 @@ async function main(): Promise<number> {
   lines.push('npm install');
   lines.push('npm run verify');
   lines.push('# .env.local (gitignored): disposable BSC testnet-only key + recipient');
-  lines.push('npm run benchmark -- --runs 3');
+  lines.push(`npm run benchmark -- --runs ${evidence.environment.runsPerFlow}`);
   lines.push(`npm run report -- --evidence evidence/${evidenceFile}`);
   lines.push('npm run cli -- flows');
   lines.push('```');
