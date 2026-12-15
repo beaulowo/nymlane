@@ -42,6 +42,14 @@ npm run cli -- testnet-transfer --to 0x... --amount 0.00005
 
 Every shielded command prints the flow result, request count, tunnel setup time, and guard status, and saves raw evidence under `evidence/` (gitignored). Add `--json` for machine-readable output.
 
+## Dashboard
+
+```bash
+npm run serve        # http://127.0.0.1:8799, set PORT/HOST to change
+```
+
+`src/server.ts` starts one long-lived `ShieldedRuntime`, then serves `web/` and the routing report. `POST /api/run` streams each flow's mixnet requests as NDJSON; `GET /api/status` reports tunnel and guard state. The browser-to-dashboard leg is clearnet (listed in the flow map); the server-to-BSC leg is mixnet only. Testnet transfers are spaced globally (`NYMLANE_TRANSFER_COOLDOWN_MS`, default 10 minutes) to save faucet funds. Opened as a static page without the server, the dashboard shows the recorded report and disables live runs.
+
 ## Reproduce the routing report
 
 ```bash

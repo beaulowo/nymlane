@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nymlane: private network lane for BNB Chain wallets and agents</title>
+  <meta name="description" content="Nymlane routes BNB Chain balance reads, PancakeSwap quotes, and signed testnet transfers through the Nym mixnet with no clearnet fallback. Run a flow live and read the routing evidence.">
+  <meta name="theme-color" content="#E7EBEF">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/ibm-plex-sans-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="Nymlane home">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+          <rect x="1" y="1" width="26" height="26" rx="6" fill="#0F1A2B"/>
+          <path d="M6 11.5h16M6 16.5h16" stroke="#9C90FF" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M10 7.5v13M18 7.5v13" stroke="#FAFBFC" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span>Nymlane</span>
+      </a>
+      <nav class="site-nav" aria-label="Sections">
+        <a href="#dispatch">Live runner</a>
+        <a href="#report">Evidence</a>
+        <a href="#flows">Flow map</a>
+        <a href="#limits">Limits</a>
+      </nav>
+      <a class="status-pill" id="header-status" href="#status-band" data-state="loading">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="header-status-text">Checking runtime</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="hero-kicker">Nym track, BNB Privacy Hackathon</p>
+          <h1 id="hero-title">Every wallet request crosses the mixnet, or it doesn’t leave.</h1>
+          <p class="hero-lede">Nymlane is a local-first runtime for BNB Chain wallets and agents. Balance reads, PancakeSwap quotes, and signed testnet transfers travel through the Nym mixnet, with no clearnet fallback and an egress guard that fails closed.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#dispatch">Run a live flow</a>
+            <a class="btn btn-quiet" href="#report">Read the evidence</a>
+          </div>
+          <dl class="hero-facts">
+            <div>
+              <dt>User flows</dt>
+              <dd>3</dd>
+            </div>
+            <div>
+              <dt>BNB chains</dt>
+              <dd>2</dd>
+            </div>
+            <div>
+              <dt>Clearnet fallbacks</dt>
+              <dd>0</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="lane-map" id="lane-map">
+          <div class="lane-map-canvas">
+            <svg viewBox="0 0 520 300" role="img" aria-labelledby="lane-title lane-desc">
+              <title id="lane-title">How a Nymlane request travels</title>
+              <desc id="lane-desc">Requests and responses travel between a wallet or agent and BSC RPC on the indigo Nym mixnet lane, passing entry, mix, and exit gates. The orange clearnet lane is blocked during application flows by the egress guard.</desc>
+
+              <path class="lane-clearnet" d="M 78 166 V 98 H 442 V 166"/>
+              <g class="barrier" aria-hidden="true">
+                <circle cx="260" cy="98" r="13"/>
+                <path d="M 254.5 92.5 L 265.5 103.5 M 265.5 92.5 L 254.5 103.5"/>
+              </g>
+              <text class="svg-h clearnet-text" x="148" y="54">Clearnet lane</text>
+              <text class="svg-m" x="148" y="76">blocked in app flows</text>
+
+              <text class="svg-h mixnet-text" x="130" y="152">Nym mixnet lane</text>
+              <text class="svg-m" x="390" y="152" text-anchor="end">no fallback</text>
+              <rect class="mixnet-band" x="130" y="176" width="260" height="60" rx="12"/>
+              <path class="rail" d="M 140 197 H 380"/>
+              <path class="rail" d="M 380 217 H 140"/>
+
+              <g class="gates">
+                <rect x="193" y="170" width="10" height="72" rx="5"/>
+                <rect x="255" y="170" width="10" height="72" rx="5"/>
+                <rect x="317" y="170" width="10" height="72" rx="5"/>
+              </g>
+
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="0s" path="M 138 197 H 382"/>
+              </g>
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="-1.87s" path="M 138 197 H 382"/>
+              </g>
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="-3.73s" path="M 138 197 H 382"/>
+              </g>
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="-0.4s" path="M 382 217 H 138"/>
+              </g>
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="-2.27s" path="M 382 217 H 138"/>
+              </g>
+              <g class="pkt">
+                <rect x="-4" y="-3" width="8" height="6" rx="1.5"/>
+                <animateMotion dur="5.6s" repeatCount="indefinite" begin="-4.13s" path="M 382 217 H 138"/>
+              </g>
+              <g class="pkt-static" aria-hidden="true">
+                <circle cx="215" cy="197" r="3.2"/>
+                <circle cx="305" cy="197" r="3.2"/>
+                <circle cx="240" cy="217" r="3.2"/>
+                <circle cx="330" cy="217" r="3.2"/>
+              </g>
+
+              <text class="svg-m gate-label" x="198" y="270" text-anchor="middle">entry</text>
+              <text class="svg-m gate-label" x="260" y="270" text-anchor="middle">mix</text>
+              <text class="svg-m gate-label" x="322" y="270" text-anchor="middle">exit</text>
+
+              <g class="node">
+                <rect x="16" y="166" width="124" height="88" rx="8"/>
+                <text class="svg-node" x="30" y="204">Wallet</text>
+                <text class="svg-node" x="30" y="230">or agent</text>
+              </g>
+              <g class="node">
+                <rect x="380" y="166" width="124" height="88" rx="8"/>
+                <text class="svg-node" x="394" y="198">BSC RPC</text>
+                <text class="svg-m" x="394" y="221">mainnet 56</text>
+                <text class="svg-m" x="394" y="239">testnet 97</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>Request and response both cross the mixnet. The direct lane stays shut while the runtime is in its app phase.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="status-band" id="status-band" aria-labelledby="status-heading">
+      <div class="wrap status-band-inner">
+        <div class="status-band-head">
+          <h2 id="status-heading">Shielded runtime</h2>
+          <span class="source-tag" id="status-source">Checking runtime</span>
+        </div>
+        <dl class="status-cells">
+          <div class="status-cell">
+            <dt>Guard</dt>
+            <dd>
+              <span class="stat-value" id="stat-guard">—</span>
+              <span class="stat-note" id="stat-guard-note">Outbound APIs fail closed in app flows</span>
+            </dd>
+          </div>
+          <div class="status-cell">
+            <dt>Tunnel</dt>
+            <dd>
+              <span class="stat-value" id="stat-tunnel">—</span>
+              <span class="stat-note" id="stat-tunnel-note">Nym mixnet entry and exit</span>
+            </dd>
+          </div>
+          <div class="status-cell">
+            <dt>Native TCP in app phase</dt>
+            <dd>
+              <span class="stat-value" id="stat-tcp">—</span>
+              <span class="stat-note" id="stat-tcp-note">Observed outside tunnel hosts</span>
+            </dd>
+          </div>
+          <div class="status-cell">
+            <dt>Bypass violations</dt>
+            <dd>
+              <span class="stat-value" id="stat-violations">—</span>
+              <span class="stat-note" id="stat-violations-note">Checked after every flow</span>
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="dispatch" aria-labelledby="dispatch-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="dispatch-title">Run a flow over the mixnet.</h2>
+          <p class="section-lede">Three BSC flows, one transport. Pick a flow and run it against the shielded runtime. The log records every request it sends, and the result below the log is the real answer from BNB Chain.</p>
+        </div>
+
+        <div class="dispatch-grid">
+          <form class="runner-form" id="run-form" novalidate>
+            <fieldset class="flow-picker">
+              <legend>Flow</legend>
+
+              <label class="flow-option">
+                <input type="radio" name="flow" value="balance-sync" checked>
+                <span class="flow-option-body">
+                  <span class="flow-option-top">
+                    <code>balance-sync</code>
+                    <span class="chain-tag">BSC mainnet (56)</span>
+                  </span>
+                  <span class="flow-option-desc">Read BNB, WBNB, USDT, and CAKE balances plus nonce in one batched call.</span>
+                </span>
+              </label>
+
+              <label class="flow-option">
+                <input type="radio" name="flow" value="agent-quote">
+                <span class="flow-option-body">
+                  <span class="flow-option-top">
+                    <code>agent-quote</code>
+                    <span class="chain-tag">BSC mainnet (56)</span>
+                  </span>
+                  <span class="flow-option-desc">Quote BNB to USDT and BNB to CAKE on PancakeSwap V2 with the live gas price.</span>
+                </span>
+              </label>
+
+              <label class="flow-option" id="flow-option-transfer">
+                <input type="radio" name="flow" value="testnet-transfer">
+                <span class="flow-option-body">
+                  <span class="flow-option-top">
+                    <code>testnet-transfer</code>
+                    <span class="chain-tag is-write">BSC testnet (97)</span>
+                  </span>
+                  <span class="flow-option-desc">Sign locally, broadcast 0.00005 tBNB on testnet, and wait for the receipt.</span>
+                </span>
+              </label>
+            </fieldset>
+
+            <div class="run-fields">
+              <div class="field" data-flow="balance-sync">
+                <label for="run-address">Wallet address on BSC</label>
+                <input id="run-address" name="address" type="text" value="0x000000000000000000000000000000000000dEaD" spellcheck="false" autocomplete="off" autocapitalize="off">
+                <p class="field-hint">Read-only. Any valid BSC address works.</p>
+              </div>
+              <div class="field" data-flow="agent-quote" hidden>
+                <label for="run-amount">BNB amount to quote</label>
+                <input id="run-amount" name="amount" type="text" value="1" inputmode="decimal" spellcheck="false" autocomplete="off">
+                <p class="field-hint">Quoted through the PancakeSwap V2 router. Up to 100,000 BNB.</p>
+              </div>
+              <div class="field" data-flow="testnet-transfer" hidden>
+                <label for="run-transfer-amount">Testnet transfer amount</label>
+                <input id="run-transfer-amount" name="transfer-amount" type="text" value="0.00005 tBNB" readonly aria-readonly="true">
+                <p class="field-hint">The recipient and amount are fixed by the runtime. It signs with a disposable BSC testnet key that holds no mainnet funds.</p>
+              </div>
+            </div>
+
+            <button class="btn btn-primary run-button" id="run-button" type="submit">Run over mixnet</button>
+            <p class="form-error" id="run-error" role="alert" hidden></p>
+            <p class="form-note" id="run-note">Every run uses the live Nym tunnel. If the mixnet is unreachable, the run fails without a clearnet retry.</p>
+          </form>
+
+          <aside class="board" id="board" data-state="idle" aria-labelledby="board-title">
+            <header class="board-head">
+              <h3 id="board-title">Mixnet log</h3>
+              <span class="board-state" id="board-state" role="status" aria-live="polite">Idle</span>
+            </header>
+            <div class="board-log" id="board-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0">
+              <p class="board-empty" id="board-empty">Choose a flow, then run it. Each request will appear here as it crosses the tunnel.</p>
+            </div>
+            <div class="board-result" id="board-result" hidden></div>
+            <footer class="board-foot" id="board-foot" hidden></footer>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="report" aria-labelledby="report-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="report-title">The routing report, in the open.</h2>
+          <p class="section-lede">Four things Nym asks a routing report to show: every outbound flow mapped, the source IP on both paths, bypass checks, and real latency for at least three flows. Nymlane measures all four and publishes the evidence.</p>
+          <p class="report-meta" id="report-meta"></p>
+        </div>
+
+        <div id="load-error" class="load-error" role="alert" hidden></div>
+
+        <article class="panel latency-panel" aria-labelledby="latency-title">
+          <header class="panel-head">
+            <h3 id="latency-title">Latency with and without the mixnet</h3>
+            <p class="panel-meta" id="latency-meta">Loading recorded samples</p>
+          </header>
+          <div id="latency-chart" class="latency-chart" aria-hidden="true"></div>
+          <div class="table-scroll">
+            <table class="data-table" id="latency-table">
+              <caption class="sr-only">Median wall-clock latency per flow for the direct clearnet baseline and the mixnet</caption>
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+
+        <div class="report-pair">
+          <article class="panel ip-panel" aria-labelledby="ip-title">
+            <header class="panel-head">
+              <h3 id="ip-title">Source IP seen by the echo service</h3>
+              <p class="panel-meta" id="ip-meta">One service asked what address it saw on each path</p>
+            </header>
+            <div class="ip-compare" id="ip-compare"></div>
+            <p class="fine" id="ip-note"></p>
+          </article>
+
+          <article class="panel bypass-panel" aria-labelledby="bypass-title">
+            <header class="panel-head">
+              <h3 id="bypass-title">Bypass self-test</h3>
+              <p class="panel-meta" id="bypass-meta">Direct egress attempts from inside the app phase</p>
+            </header>
+            <dl class="bypass-figures" id="bypass-figures"></dl>
+            <p class="bypass-copy">Once the tunnel is ready, Nymlane freezes the hosts contacted during setup and installs an in-process guard. The guard wraps Node’s outbound request APIs and throws <code>BypassBlockedError</code> before any destination outside those tunnel hosts is reached. A separate diagnostics monitor records every native TCP connection and fails the run if one opens outside the tunnel.</p>
+            <details class="attempts">
+              <summary id="attempts-summary">Blocked direct attempts</summary>
+              <ol class="attempts-list" id="attempts-list"></ol>
+            </details>
+          </article>
+        </div>
+
+        <article class="panel outputs-panel" aria-labelledby="outputs-title">
+          <header class="panel-head">
+            <h3 id="outputs-title">Latest recorded flow outputs</h3>
+            <p class="panel-meta">The newest successful mixnet run of each flow in the benchmark evidence</p>
+          </header>
+          <div class="recorded-outputs" id="recorded-outputs"></div>
+        </article>
+
+        <div class="report-footer">
+          <p class="report-links">
+            <a href="./routing-report.md">Full routing report (Markdown)</a>
+            <a href="./routing-report.json">Report data (JSON)</a>
+          </p>
+          <p class="fine" id="report-source"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="flows" aria-labelledby="flows-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="flows-title">Every outbound flow, classified.</h2>
+          <p class="section-lede">No hidden requests. Each destination the runtime can contact is listed here as mixnet or clearnet, and every clearnet entry carries its reason. The three user flows have one route only.</p>
+        </div>
+        <div id="flow-map"></div>
+      </div>
+    </section>
+
+    <section class="section" id="limits" aria-labelledby="limits-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="limits-title">What this does not claim.</h2>
+          <p class="section-lede">A privacy claim is only useful if its edges are honest. Mixnet hides where a request came from, not what it says. The guard enforces at the application layer, not the kernel.</p>
+        </div>
+
+        <div class="limits-grid">
+          <div>
+            <h3 class="limits-subhead">Kept from the RPC destination</h3>
+            <ul class="plain-list list-protected">
+              <li><strong>Your IP address.</strong> Requests arrive from the mixnet exit gateway, not from the host running Nymlane.</li>
+              <li><strong>Network origin linkage.</strong> The destination cannot join your requests through a stable source address.</li>
+              <li><strong>A direct lane out.</strong> Flows receive a mixnet-only transport. If the mixnet fails, the flow fails.</li>
+            </ul>
+          </div>
+          <div>
+            <h3 class="limits-subhead">Still visible to the provider or a gateway</h3>
+            <ul class="plain-list list-visible">
+              <li><strong>Request payloads.</strong> Wallet addresses, balances, quotes, calldata, and signed transactions are readable by the RPC provider. TLS protects them in transit; the mixnet hides IP, not content.</li>
+              <li><strong>Timing and volume.</strong> The provider sees when requests arrive and how often.</li>
+              <li><strong>Exit gateway view.</strong> It sees destination hostnames and traffic shape, not TLS-protected payloads.</li>
+              <li><strong>Entry gateway view.</strong> It sees your IP and that Nym is in use, not the destination or payload.</li>
+              <li><strong>Hosted dashboard leg.</strong> Your browser to this dashboard is a clearnet request. The server to BSC RPC leg, and the tunnel itself, are the parts Nymlane protects.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="boundaries">
+          <h3 class="limits-subhead">Where the guard stops</h3>
+          <ul>
+            <li><strong>In-process, not kernel-level.</strong> The guard wraps Node’s outbound APIs and fails closed with <code>BypassBlockedError</code>. A native addon, a child process, or a raw syscall is outside its reach and needs OS or container network policy.</li>
+            <li><strong>TCP only for the monitor.</strong> <code>net.client.socket</code> reports new TCP connections; it does not cover UDP, QUIC, or DNS. The guard blocks the wrapped APIs and <code>dgram.createSocket</code>, but a host firewall remains the outer boundary.</li>
+            <li><strong>No on-chain privacy.</strong> Hiding the network origin of RPC traffic does not hide wallet addresses or on-chain activity. Address privacy is out of scope for this track.</li>
+            <li><strong>Nym control plane is clearnet.</strong> Topology bootstrap and the entry-gateway WebSocket are listed in the flow map with their reasons. Order flow, bulk uploads, MEV-sensitive swaps, and grid trading are out of scope.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand brand-footer" href="#top" aria-label="Nymlane home">
+          <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+            <rect x="1" y="1" width="26" height="26" rx="6" fill="#FAFBFC"/>
+            <path d="M6 11.5h16M6 16.5h16" stroke="#3F2FD6" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M10 7.5v13M18 7.5v13" stroke="#0F1A2B" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span>Nymlane</span>
+        </a>
+        <p>A fail-closed Nym mixnet lane for BNB Chain wallets and agents.</p>
+        <p class="footer-small">Built for the Nym track at BNB Privacy Hackathon.</p>
+      </div>
+      <nav class="footer-links" aria-label="Report links">
+        <a href="./routing-report.md">Routing report</a>
+        <a href="./routing-report.json">Report JSON</a>
+        <a href="#dispatch">Run a flow</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -9,3 +9,4 @@ coverage/
 web/dist/
 web/.next/
 web/.vercel/
+.playwright-mcp/

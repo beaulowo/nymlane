@@ -12,6 +12,7 @@
     "flows": "tsx src/cli.ts flows",
     "benchmark": "tsx scripts/benchmark.ts",
     "report": "tsx scripts/build-report.ts",
+    "serve": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "verify": "tsc --noEmit && vitest run"
@@ -21,6 +22,9 @@
     "viem": "^2.41.1"
   },
   "devDependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
     "@types/node": "^24.10.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",

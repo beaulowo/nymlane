@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+/**
+ * Nymlane dashboard server.
+ *
+ * One long-lived ShieldedRuntime serves every live run. The browser -> server leg is
+ * clearnet by nature (listed in the flow registry as `dashboard-static-assets`); the
+ * server -> BSC RPC leg only ever uses `runtime.transport` (mixnet).
+ *
+ * The guard wraps outbound client APIs only, so this inbound HTTP server keeps working
+ * after the runtime enters its app phase.
+ */
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import http from 'node:http';
+import { extname, join, normalize, resolve } from 'node:path';
+import { isAddress, type Address, type Hex } from 'viem';
+import { runAgentQuote } from './bnb/flows/agent-quote.js';
+import { runBalanceSync } from './bnb/flows/balance-sync.js';
+import { runTestnetTransfer } from './bnb/flows/testnet-transfer.js';
+import { ShieldedRuntime } from './core/runtime.js';
+import type { EgressEvent, FlowProgressEvent } from './core/types.js';
+
+const ROOT = process.cwd();
+const WEB_DIR = resolve(ROOT, 'web');
+const REPORT_FILES: Record<string, string> = {
+  '/routing-report.md': resolve(ROOT, 'reports/routing-report.md'),
+  '/routing-report.json': resolve(ROOT, 'reports/routing-report.json'),
+};
+const PORT = Number(process.env.PORT ?? 8799);
+const HOST = process.env.HOST ?? '127.0.0.1';
+// Testnet funds are finite (a few dozen transfers), so writes are spaced globally.
+const TRANSFER_COOLDOWN_MS = Number(process.env.NYMLANE_TRANSFER_COOLDOWN_MS ?? 10 * 60_000);
+const MAX_QUOTE_BNB = 100_000;
+const RESTART_DELAY_MS = 30_000;
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.png': 'image/png',
+};
+
+const envPath = resolve(ROOT, '.env.local');
+if (existsSync(envPath)) process.loadEnvFile(envPath);
+
+type RunEvent =
+  | { type: 'accepted'; flow: string; at: string }
+  | { type: 'progress'; event: FlowProgressEvent }
+  | { type: 'egress'; event: Omit<EgressEvent, 'url'> }
+  | { type: 'result'; result: unknown; summary: RunSummary }
+  | { type: 'error'; message: string; summary?: RunSummary };
+
+interface RunSummary {
+  requests: number;
+  mixnetMs: number;
+  totalMs: number;
+  newViolations: number;
+  newBlockedAttempts: number;
+}
+
+let runtime: ShieldedRuntime | null = null;
+let runtimeState: 'starting' | 'ready' | 'failed' = 'starting';
+let runtimeError: string | null = null;
+let runtimeStartedAt: string | null = null;
+let activeListener: ((event: EgressEvent) => void) | null = null;
+let busy = false;
+let lastTransferAt = 0;
+let runsServed = 0;
+
+async function startRuntime(): Promise<void> {
+  runtimeState = 'starting';
+  runtimeError = null;
+  const next = new ShieldedRuntime({
+    onEgress: (event) => activeListener?.(event),
+  });
+  try {
+    await next.start();
+    runtime = next;
+    runtimeState = 'ready';
+    runtimeStartedAt = new Date().toISOString();
+    console.log(
+      `[runtime] ready in ${next.transport.snapshot().setupMs}ms; tunnel hosts=${[...next.monitor.tunnelHosts].join(', ')}`,
+    );
+  } catch (error) {
+    runtimeState = 'failed';
+    runtimeError = error instanceof Error ? error.message : String(error);
+    console.error(`[runtime] failed: ${runtimeError}; retrying in ${RESTART_DELAY_MS / 1000}s`);
+    setTimeout(() => void startRuntime(), RESTART_DELAY_MS);
+  }
+}
+
+function statusPayload() {
+  const snap = runtime?.snapshot();
+  const transferConfigured = Boolean(process.env.NYMLANE_TESTNET_PRIVATE_KEY);
+  const nextTransferAt = lastTransferAt ? lastTransferAt + TRANSFER_COOLDOWN_MS : 0;
+  return {
+    state: runtimeState,
+    error: runtimeError,
+    startedAt: runtimeStartedAt,
+    node: process.versions.node,
+    phase: snap?.phase ?? 'boot',
+    tunnel: snap?.tunnel ?? null,
+    tunnelHostCount: snap?.tunnelHosts.length ?? 0,
+    appConnections: runtime ? runtime.monitor.appConnections().length : null,
+    appConnectionsOutsideTunnel: snap ? snap.violations.length : null,
+    blockedAttempts: snap ? snap.blockedAttempts.length : null,
+    busy,
+    runsServed,
+    transfer: {
+      configured: transferConfigured,
+      cooldownMs: TRANSFER_COOLDOWN_MS,
+      availableAt: nextTransferAt > Date.now() ? new Date(nextTransferAt).toISOString() : null,
+    },
+  };
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: http.IncomingMessage, limit = 4096): Promise<string> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new Error('Request body too large');
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function validateAmount(value: unknown): string {
+  if (typeof value !== 'string' || !/^\d+(\.\d{1,18})?$/.test(value.trim())) {
+    throw new Error('Enter a BNB amount like 1 or 0.5.');
+  }
+  const n = Number(value);
+  if (!(n > 0) || n > MAX_QUOTE_BNB) {
+    throw new Error(`Enter an amount above 0 and up to ${MAX_QUOTE_BNB.toLocaleString('en-US')} BNB.`);
+  }
+  return value.trim();
+}
+
+async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  let input: { flow?: string; address?: string; amount?: string };
+  try {
+    input = JSON.parse(await readBody(req));
+  } catch {
+    sendJson(res, 400, { error: 'Send a JSON body with a flow.' });
+    return;
+  }
+
+  const flow = input.flow;
+  if (flow !== 'balance-sync' && flow !== 'agent-quote' && flow !== 'testnet-transfer') {
+    sendJson(res, 400, { error: 'Unknown flow.' });
+    return;
+  }
+  if (!runtime || runtimeState !== 'ready') {
+    sendJson(res, 503, { error: 'The mixnet tunnel is not ready yet. Try again shortly.' });
+    return;
+  }
+  if (busy) {
+    sendJson(res, 409, { error: 'Another run is crossing the mixnet. Try again in a few seconds.' });
+    return;
+  }
+
+  let address: Address | undefined;
+  let amount: string | undefined;
+  try {
+    if (flow === 'balance-sync') {
+      if (typeof input.address !== 'string' || !isAddress(input.address.trim(), { strict: false })) {
+        throw new Error('Enter a 0x address with 40 hex characters.');
+      }
+      address = input.address.trim() as Address;
+    } else if (flow === 'agent-quote') {
+      amount = validateAmount(input.amount ?? '1');
+    } else {
+      if (!process.env.NYMLANE_TESTNET_PRIVATE_KEY) {
+        throw new Error('Testnet transfers are not configured on this server.');
+      }
+      const wait = lastTransferAt + TRANSFER_COOLDOWN_MS - Date.now();
+      if (lastTransferAt && wait > 0) {
+        throw new Error(
+          `Testnet transfers are spaced to save faucet funds. Next one opens in ${Math.ceil(wait / 60_000)} min.`,
+        );
+      }
+    }
+  } catch (error) {
+    sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+    return;
+  }
+
+  busy = true;
+  if (flow === 'testnet-transfer') lastTransferAt = Date.now();
+  const rt = runtime;
+  res.writeHead(200, {
+    'content-type': 'application/x-ndjson; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-accel-buffering': 'no',
+  });
+  const emit = (event: RunEvent) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+  };
+  emit({ type: 'accepted', flow, at: new Date().toISOString() });
+
+  const violationsBefore = rt.monitor.violations.length;
+  const blockedBefore = rt.blockedAttempts.length;
+  const events: EgressEvent[] = [];
+  activeListener = (event) => {
+    events.push(event);
+    // The full URL can carry a query; host + step are enough for the log.
+    const { url: _url, ...rest } = event;
+    emit({ type: 'egress', event: rest });
+  };
+  const progress = (event: FlowProgressEvent) => emit({ type: 'progress', event });
+  const t0 = performance.now();
+  const summarize = (): RunSummary => ({
+    requests: events.length,
+    mixnetMs: events.reduce((sum, e) => sum + e.durationMs, 0),
+    totalMs: Math.round(performance.now() - t0),
+    newViolations: rt.monitor.violations.length - violationsBefore,
+    newBlockedAttempts: rt.blockedAttempts.length - blockedBefore,
+  });
+
+  try {
+    let result: unknown;
+    if (flow === 'balance-sync') {
+      result = await runBalanceSync({ address: address! }, { transport: rt.transport, progress });
+    } else if (flow === 'agent-quote') {
+      result = await runAgentQuote({ amountBnb: amount }, { transport: rt.transport, progress });
+    } else {
+      result = await runTestnetTransfer(
+        {
+          privateKey: process.env.NYMLANE_TESTNET_PRIVATE_KEY as Hex,
+          to: process.env.NYMLANE_TESTNET_RECIPIENT as Address | undefined,
+        },
+        { transport: rt.transport, progress },
+      );
+    }
+    const summary = summarize();
+    // Per-run check: a long-lived tunnel may legitimately reconnect, so only new
+    // violations during this run fail it.
+    if (summary.newViolations > 0) {
+      emit({ type: 'error', message: 'A native connection outside the tunnel opened during this run.', summary });
+    } else {
+      runsServed += 1;
+      emit({ type: 'result', result, summary });
+    }
+  } catch (error) {
+    emit({ type: 'error', message: error instanceof Error ? error.message : String(error), summary: summarize() });
+  } finally {
+    activeListener = null;
+    busy = false;
+    res.end();
+  }
+}
+
+async function serveFile(res: http.ServerResponse, path: string, cache: string): Promise<boolean> {
+  try {
+    const info = await stat(path);
+    if (!info.isFile()) return false;
+    const body = await readFile(path);
+    res.writeHead(200, {
+      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      'cache-control': cache,
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(body);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const path = url.pathname;
+
+  void (async () => {
+    if (path === '/api/status' && req.method === 'GET') {
+      sendJson(res, 200, statusPayload());
+      return;
+    }
+    if (path === '/api/run' && req.method === 'POST') {
+      await handleRun(req, res);
+      return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const report = REPORT_FILES[path];
+    if (report && (await serveFile(res, report, 'no-cache'))) return;
+
+    const rel = path === '/' ? 'index.html' : decodeURIComponent(path.slice(1));
+    const target = normalize(join(WEB_DIR, rel));
+    if (target.startsWith(WEB_DIR + '/') || target === WEB_DIR) {
+      const cache = rel.startsWith('fonts/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+      if (await serveFile(res, target, cache)) return;
+    }
+    sendJson(res, 404, { error: 'Not found' });
+  })().catch((error) => {
+    console.error('[server]', error);
+    if (!res.headersSent) sendJson(res, 500, { error: 'Internal error' });
+    else res.end();
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`[server] Nymlane dashboard on http://${HOST}:${PORT}`);
+  void startRuntime();
+});
+
+const shutdown = async () => {
+  server.close();
+  await runtime?.close().catch(() => undefined);
+  process.exit(0);
+};
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
