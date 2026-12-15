@@ -1,0 +1,149 @@
+import type { Route } from './types.js';
+
+export type FlowKind = 'user-flow' | 'nym-control' | 'benchmark' | 'website';
+
+export interface OutboundFlowDefinition {
+  id: string;
+  kind: FlowKind;
+  route: Route;
+  destination: string;
+  chain: string | null;
+  summary: string;
+  reason?: string;
+  rpcMethods?: string[];
+}
+
+export interface UserFlowDefinition extends OutboundFlowDefinition {
+  kind: 'user-flow';
+  route: 'mixnet';
+  steps: string[];
+}
+
+export const USER_FLOWS: readonly UserFlowDefinition[] = [
+  {
+    id: 'balance-sync',
+    kind: 'user-flow',
+    route: 'mixnet',
+    destination: 'https://bsc-dataseed.bnbchain.org',
+    chain: 'BSC mainnet (56)',
+    summary: 'Private BNB, WBNB, USDT, CAKE balance and nonce sync in one RPC batch.',
+    rpcMethods: [
+      'eth_blockNumber',
+      'eth_getBalance',
+      'eth_getTransactionCount',
+      'eth_call:WBNB.balanceOf',
+      'eth_call:USDT.balanceOf',
+      'eth_call:CAKE.balanceOf',
+    ],
+    steps: ['Single JSON-RPC batch over one mixnet HTTPS request'],
+  },
+  {
+    id: 'agent-quote',
+    kind: 'user-flow',
+    route: 'mixnet',
+    destination: 'https://bsc-dataseed.bnbchain.org',
+    chain: 'BSC mainnet (56)',
+    summary: 'Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price.',
+    rpcMethods: [
+      'eth_blockNumber',
+      'eth_gasPrice',
+      'eth_call:PancakeRouter.getAmountsOut(BNB->USDT)',
+      'eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)',
+    ],
+    steps: ['Single JSON-RPC batch over one mixnet HTTPS request'],
+  },
+  {
+    id: 'testnet-transfer',
+    kind: 'user-flow',
+    route: 'mixnet',
+    destination: 'https://data-seed-prebsc-2-s1.bnbchain.org:8545',
+    chain: 'BSC testnet (97)',
+    summary:
+      'Local signing and broadcast of a small BNB testnet transfer, then receipt confirmation, all reads and writes over the mixnet.',
+    rpcMethods: [
+      'eth_chainId',
+      'eth_getTransactionCount',
+      'eth_gasPrice',
+      'eth_estimateGas',
+      'eth_getBalance',
+      'eth_sendRawTransaction',
+      'eth_getTransactionReceipt',
+      'eth_getTransactionByHash',
+    ],
+    steps: [
+      'Preflight batch: chain id, nonce, gas price, gas estimate, balance',
+      'Sign locally (legacy tx, chain 97)',
+      'Broadcast raw transaction over mixnet',
+      'Poll receipt + transaction over mixnet until confirmed',
+    ],
+  },
+];
+
+export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
+  {
+    id: 'nym-topology-bootstrap',
+    kind: 'nym-control',
+    route: 'clearnet',
+    destination: 'https://validator.nymtech.net',
+    chain: null,
+    summary: 'Nym client fetches network topology and discovers exit gateways.',
+    reason:
+      'The Nym client must learn the mixnet topology before it can send a packet. Required by the Nym SDK; no application payload.',
+  },
+  {
+    id: 'nym-entry-gateway',
+    kind: 'nym-control',
+    route: 'clearnet',
+    destination: 'wss://<entry-gateway>:9001',
+    chain: null,
+    summary: 'Nym client WebSocket carrying Sphinx packets to the entry gateway.',
+    reason:
+      'Entry gateway is the first hop for mixnet packets. It sees the user IP and that Nym is in use, but not destinations or payloads.',
+  },
+  {
+    id: 'report-echo-mixnet',
+    kind: 'benchmark',
+    route: 'mixnet',
+    destination: 'https://api.ipify.org',
+    chain: null,
+    summary: 'Source-IP echo through the mixnet for the routing report positive proof.',
+  },
+  {
+    id: 'report-echo-direct',
+    kind: 'benchmark',
+    route: 'clearnet',
+    destination: 'https://api.ipify.org',
+    chain: null,
+    summary: 'Source-IP echo on clearnet for direct comparison in the routing report.',
+    reason: 'Direct half of the source-IP comparison; benchmark-only, never used by a user flow.',
+  },
+  {
+    id: 'report-direct-baseline',
+    kind: 'benchmark',
+    route: 'clearnet',
+    destination: 'same RPC hosts as user flows',
+    chain: 'BSC mainnet/testnet',
+    summary: 'Direct latency baseline for every measured flow.',
+    reason:
+      'Required to compute latency with and without the mixnet. Runs only in the report harness baseline phase; unavailable to the shielded runtime.',
+  },
+  {
+    id: 'dashboard-static-assets',
+    kind: 'website',
+    route: 'clearnet',
+    destination: 'dashboard origin (self-hosted)',
+    chain: null,
+    summary: 'Browser loads the dashboard HTML/CSS/JS from its own origin.',
+    reason:
+      'The browser must load the app itself. No wallet address, RPC payload, or API credential is in these requests.',
+  },
+];
+
+export const OUTBOUND_FLOW_CATALOG: readonly OutboundFlowDefinition[] = [
+  ...USER_FLOWS,
+  ...SUPPORT_FLOWS,
+];
+
+export function userFlowById(id: string): UserFlowDefinition | undefined {
+  return USER_FLOWS.find((flow) => flow.id === id);
+}

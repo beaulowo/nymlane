@@ -1,0 +1,29 @@
+{
+  "name": "nymlane",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fail-closed Nym mixnet egress for BNB Chain wallets and agents, with a verifiable routing report.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.17.0"
+  },
+  "scripts": {
+    "cli": "tsx src/cli.ts",
+    "flows": "tsx src/cli.ts flows",
+    "benchmark": "tsx scripts/benchmark.ts",
+    "report": "tsx scripts/build-report.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "verify": "tsc --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@nymproject/mix-fetch": "3.1.2",
+    "viem": "^2.41.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.15"
+  }
+}
