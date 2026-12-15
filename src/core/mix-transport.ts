@@ -76,13 +76,20 @@ export class MixTransport implements Transport {
     const t0 = performance.now();
 
     try {
-      const response = await mixFetch(url.href, {
-        method: init.method,
-        headers: init.headers,
-        body: init.body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const bodyText = await response.text();
+      // mixFetch does not always honour the abort signal when the exit stalls, so a
+      // separate timer bounds the whole request (headers and body).
+      const { response, bodyText } = await withDeadline(
+        (async () => {
+          const response = await mixFetch(url.href, {
+            method: init.method,
+            headers: init.headers,
+            body: init.body,
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          return { response, bodyText: await response.text() };
+        })(),
+        timeoutMs + 1_000,
+      );
       const durationMs = Math.round(performance.now() - t0);
       this.emit({
         flowId: meta.flowId,
@@ -141,4 +148,12 @@ export class MixTransport implements Transport {
       // Observability must never change routing behaviour.
     }
   }
+}
+
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no response within ${ms}ms`)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }

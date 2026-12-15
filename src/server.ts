@@ -164,14 +164,22 @@ async function healthCheck(): Promise<void> {
   if (!runtime || runtimeState !== 'ready' || busy || recycling) return;
   // A successful run in the last interval already kept the tunnel warm.
   if (healthFailures === 0 && Date.now() - lastTrafficAt < HEALTH_INTERVAL_MS) return;
-  const state = await getTunnelState().catch(() => null);
-  if (state?.state === 'failed' || state?.state === 'shutdown') {
-    await recycleRuntime(`tunnel reported ${state.state}`);
+  // Claim the lock before any await so a run cannot start in between and lose its lock.
+  busy = true;
+  const rt = runtime;
+  let ok = false;
+  let failedState: string | null = null;
+  try {
+    const state = await getTunnelState().catch(() => null);
+    if (state?.state === 'failed' || state?.state === 'shutdown') failedState = state.state;
+    else ok = await probe(rt);
+  } finally {
+    busy = false;
+  }
+  if (failedState) {
+    await recycleRuntime(`tunnel reported ${failedState}`);
     return;
   }
-  busy = true;
-  const ok = await probe(runtime);
-  busy = false;
   healthFailures = ok ? 0 : healthFailures + 1;
   if (healthFailures >= MAX_HEALTH_FAILURES) await recycleRuntime(`${healthFailures} health probes failed`);
   // Confirm a failure quickly instead of waiting a full interval.
