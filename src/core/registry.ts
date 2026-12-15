@@ -128,6 +128,16 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
       'Required to compute latency with and without the mixnet. Runs only in the report harness baseline phase; unavailable to the shielded runtime.',
   },
   {
+    id: 'dashboard-tunnel-health',
+    kind: 'website',
+    route: 'mixnet',
+    destination: 'https://bsc-dataseed.bnbchain.org',
+    chain: 'BSC mainnet (56)',
+    summary:
+      'Hosted dashboard only: an eth_blockNumber probe every few minutes through the mixnet keeps the tunnel warm and restarts it if it stalls.',
+    rpcMethods: ['eth_blockNumber'],
+  },
+  {
     id: 'dashboard-static-assets',
     kind: 'website',
     route: 'clearnet',

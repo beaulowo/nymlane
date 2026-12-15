@@ -16,7 +16,9 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { isAddress, type Address, type Hex } from 'viem';
 import { runAgentQuote } from './bnb/flows/agent-quote.js';
 import { runBalanceSync } from './bnb/flows/balance-sync.js';
+import { BSC_MAINNET } from './bnb/chains.js';
 import { runTestnetTransfer } from './bnb/flows/testnet-transfer.js';
+import { TransportError } from './core/errors.js';
 import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
 
@@ -32,6 +34,9 @@ const HOST = process.env.HOST ?? '127.0.0.1';
 const TRANSFER_COOLDOWN_MS = Number(process.env.NYMLANE_TRANSFER_COOLDOWN_MS ?? 10 * 60_000);
 const MAX_QUOTE_BNB = 100_000;
 const RESTART_DELAY_MS = 30_000;
+// A long-idle mixnet tunnel can stall silently, so it is probed while idle and rebuilt on failure.
+const HEALTH_INTERVAL_MS = Number(process.env.NYMLANE_HEALTH_INTERVAL_MS ?? 3 * 60_000);
+const HEALTH_TIMEOUT_MS = 30_000;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -70,6 +75,9 @@ let activeListener: ((event: EgressEvent) => void) | null = null;
 let busy = false;
 let lastTransferAt = 0;
 let runsServed = 0;
+let recycling = false;
+let healthFailures = 0;
+let lastHealthAt: string | null = null;
 
 async function startRuntime(): Promise<void> {
   runtimeState = 'starting';
@@ -93,6 +101,48 @@ async function startRuntime(): Promise<void> {
   }
 }
 
+/**
+ * The Nym WASM client allows one tunnel per process, so a stalled tunnel is replaced by
+ * exiting and letting the supervisor (systemd Restart=always) start a fresh process.
+ * Flows are refused meanwhile (fail-closed).
+ */
+async function recycleRuntime(reason: string): Promise<void> {
+  if (recycling) return;
+  recycling = true;
+  runtimeState = 'starting';
+  console.error(`[runtime] tunnel stalled (${reason}); exiting so the supervisor starts a fresh tunnel`);
+  server.close();
+  await runtime?.close().catch(() => undefined);
+  process.exit(75);
+}
+
+async function healthCheck(): Promise<void> {
+  if (!runtime || runtimeState !== 'ready' || busy || recycling) return;
+  busy = true;
+  const rt = runtime;
+  try {
+    const res = await rt.transport.request(
+      BSC_MAINNET.rpcUrl,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+        timeoutMs: HEALTH_TIMEOUT_MS,
+      },
+      { flowId: 'dashboard-tunnel-health', step: 'probe', rpcMethods: ['eth_blockNumber'] },
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
+    healthFailures = 0;
+    lastHealthAt = new Date().toISOString();
+  } catch (error) {
+    healthFailures += 1;
+    console.error(`[health] probe failed (${healthFailures}): ${error instanceof Error ? error.message : error}`);
+  } finally {
+    busy = false;
+  }
+  if (healthFailures >= 2) await recycleRuntime('two health probes failed');
+}
+
 function statusPayload() {
   const snap = runtime?.snapshot();
   const transferConfigured = Boolean(process.env.NYMLANE_TESTNET_PRIVATE_KEY);
@@ -110,6 +160,7 @@ function statusPayload() {
     blockedAttempts: snap ? snap.blockedAttempts.length : null,
     busy,
     runsServed,
+    lastHealthAt,
     transfer: {
       configured: transferConfigured,
       cooldownMs: TRANSFER_COOLDOWN_MS,
@@ -229,6 +280,7 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
     newBlockedAttempts: rt.blockedAttempts.length - blockedBefore,
   });
 
+  let transportFailed = false;
   try {
     let result: unknown;
     if (flow === 'balance-sync') {
@@ -255,10 +307,14 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
     }
   } catch (error) {
     emit({ type: 'error', message: error instanceof Error ? error.message : String(error), summary: summarize() });
+    if (error instanceof TransportError || (error as { cause?: unknown })?.cause instanceof TransportError) {
+      transportFailed = true;
+    }
   } finally {
     activeListener = null;
     busy = false;
     res.end();
+    if (transportFailed) void recycleRuntime('a run lost its mixnet request');
   }
 }
 
@@ -316,6 +372,7 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`[server] Nymlane dashboard on http://${HOST}:${PORT}`);
   void startRuntime();
+  setInterval(() => void healthCheck(), HEALTH_INTERVAL_MS).unref();
 });
 
 const shutdown = async () => {

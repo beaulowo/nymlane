@@ -1,6 +1,6 @@
 # Nymlane Routing Report
 
-> Generated 2026-12-15T15:47:18.331Z from `benchmark-1797349610791.json` (evidence collected 2026-12-15T15:45:44.031Z → 2026-12-15T15:46:50.789Z).
+> Generated 2026-12-15T16:18:21.101Z from `benchmark-1797349610791.json` (evidence collected 2026-12-15T15:45:44.031Z → 2026-12-15T15:46:50.789Z).
 > Environment: Node.js 26.13.1 on darwin/arm64, 5 run(s) per flow per route.
 
 ## Status: **PASS**
@@ -38,6 +38,7 @@ Every destination the runtime contacts, marked **mixnet** or **clearnet**, with 
 | `report-echo-mixnet` | benchmark | mixnet | `https://api.ipify.org` | Source-IP echo through the mixnet for the routing report positive proof. |
 | `report-echo-direct` | benchmark | clearnet | `https://api.ipify.org` | Direct half of the source-IP comparison; benchmark-only, never used by a user flow. |
 | `report-direct-baseline` | benchmark | clearnet | `same RPC hosts as user flows` | Required to compute latency with and without the mixnet. Runs only in the report harness baseline phase; unavailable to the shielded runtime. |
+| `dashboard-tunnel-health` | website | mixnet | `https://bsc-dataseed.bnbchain.org` | Hosted dashboard only: an eth_blockNumber probe every few minutes through the mixnet keeps the tunnel warm and restarts it if it stalls. |
 | `dashboard-static-assets` | website | clearnet | `dashboard origin (self-hosted)` | The browser must load the app itself. No wallet address, RPC payload, or API credential is in these requests. |
 
 ### Observed in this run
