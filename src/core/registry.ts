@@ -134,7 +134,7 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     destination: 'https://bsc-dataseed.bnbchain.org',
     chain: 'BSC mainnet (56)',
     summary:
-      'Hosted dashboard only: an eth_blockNumber probe every few minutes through the mixnet keeps the tunnel warm and restarts it if it stalls.',
+      'Hosted dashboard only: an eth_blockNumber probe through the mixnet every 30 seconds while idle keeps the tunnel warm and replaces it if it stalls.',
     rpcMethods: ['eth_blockNumber'],
   },
   {

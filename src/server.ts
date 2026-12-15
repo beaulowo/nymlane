@@ -9,7 +9,7 @@
  * The guard wraps outbound client APIs only, so this inbound HTTP server keeps working
  * after the runtime enters its app phase.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import http from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -19,6 +19,7 @@ import { runBalanceSync } from './bnb/flows/balance-sync.js';
 import { BSC_MAINNET } from './bnb/chains.js';
 import { runTestnetTransfer } from './bnb/flows/testnet-transfer.js';
 import { TransportError } from './core/errors.js';
+import { getTunnelState } from '@nymproject/mix-fetch';
 import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
 
@@ -34,9 +35,12 @@ const HOST = process.env.HOST ?? '127.0.0.1';
 const TRANSFER_COOLDOWN_MS = Number(process.env.NYMLANE_TRANSFER_COOLDOWN_MS ?? 10 * 60_000);
 const MAX_QUOTE_BNB = 100_000;
 const RESTART_DELAY_MS = 30_000;
-// A long-idle mixnet tunnel can stall silently, so it is probed while idle and rebuilt on failure.
-const HEALTH_INTERVAL_MS = Number(process.env.NYMLANE_HEALTH_INTERVAL_MS ?? 3 * 60_000);
-const HEALTH_TIMEOUT_MS = 30_000;
+// Measured on 2026-12-16: an idle tunnel stalls within 2-3 minutes (exit gateway goes silent),
+// while one small request every 30 s kept it healthy for 6.5+ minutes. So the server keeps it
+// warm and replaces it when probes keep failing.
+const HEALTH_INTERVAL_MS = Number(process.env.NYMLANE_HEALTH_INTERVAL_MS ?? 30_000);
+const HEALTH_TIMEOUT_MS = 25_000;
+const MAX_HEALTH_FAILURES = 3;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -73,11 +77,19 @@ let runtimeError: string | null = null;
 let runtimeStartedAt: string | null = null;
 let activeListener: ((event: EgressEvent) => void) | null = null;
 let busy = false;
+// Persisted so a restart cannot reset the testnet transfer spacing.
+const STATE_PATH = resolve(ROOT, '.nymlane-state.json');
 let lastTransferAt = 0;
+try {
+  lastTransferAt = Number(JSON.parse(readFileSync(STATE_PATH, 'utf8')).lastTransferAt) || 0;
+} catch {
+  // No saved state yet.
+}
 let runsServed = 0;
 let recycling = false;
 let healthFailures = 0;
 let lastHealthAt: string | null = null;
+let lastTrafficAt = 0;
 
 async function startRuntime(): Promise<void> {
   runtimeState = 'starting';
@@ -88,11 +100,21 @@ async function startRuntime(): Promise<void> {
   try {
     await next.start();
     runtime = next;
+    console.log(
+      `[runtime] tunnel up in ${next.transport.snapshot().setupMs}ms; tunnel hosts=${[...next.monitor.tunnelHosts].join(', ')}`,
+    );
+    // The first request after setup often times out, so only open the runner once a probe
+    // has crossed the mixnet end to end.
+    for (let attempt = 1; attempt <= MAX_HEALTH_FAILURES; attempt++) {
+      if (await probe(next)) break;
+      if (attempt === MAX_HEALTH_FAILURES) {
+        await recycleRuntime('warm-up probes failed');
+        return;
+      }
+    }
     runtimeState = 'ready';
     runtimeStartedAt = new Date().toISOString();
-    console.log(
-      `[runtime] ready in ${next.transport.snapshot().setupMs}ms; tunnel hosts=${[...next.monitor.tunnelHosts].join(', ')}`,
-    );
+    console.log('[runtime] ready: warm-up probe crossed the mixnet');
   } catch (error) {
     runtimeState = 'failed';
     runtimeError = error instanceof Error ? error.message : String(error);
@@ -116,10 +138,7 @@ async function recycleRuntime(reason: string): Promise<void> {
   process.exit(75);
 }
 
-async function healthCheck(): Promise<void> {
-  if (!runtime || runtimeState !== 'ready' || busy || recycling) return;
-  busy = true;
-  const rt = runtime;
+async function probe(rt: ShieldedRuntime): Promise<boolean> {
   try {
     const res = await rt.transport.request(
       BSC_MAINNET.rpcUrl,
@@ -132,15 +151,31 @@ async function healthCheck(): Promise<void> {
       { flowId: 'dashboard-tunnel-health', step: 'probe', rpcMethods: ['eth_blockNumber'] },
     );
     if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-    healthFailures = 0;
     lastHealthAt = new Date().toISOString();
+    lastTrafficAt = Date.now();
+    return true;
   } catch (error) {
-    healthFailures += 1;
-    console.error(`[health] probe failed (${healthFailures}): ${error instanceof Error ? error.message : error}`);
-  } finally {
-    busy = false;
+    console.error(`[health] probe failed: ${error instanceof Error ? error.message : error}`);
+    return false;
   }
-  if (healthFailures >= 2) await recycleRuntime('two health probes failed');
+}
+
+async function healthCheck(): Promise<void> {
+  if (!runtime || runtimeState !== 'ready' || busy || recycling) return;
+  // A successful run in the last interval already kept the tunnel warm.
+  if (healthFailures === 0 && Date.now() - lastTrafficAt < HEALTH_INTERVAL_MS) return;
+  const state = await getTunnelState().catch(() => null);
+  if (state?.state === 'failed' || state?.state === 'shutdown') {
+    await recycleRuntime(`tunnel reported ${state.state}`);
+    return;
+  }
+  busy = true;
+  const ok = await probe(runtime);
+  busy = false;
+  healthFailures = ok ? 0 : healthFailures + 1;
+  if (healthFailures >= MAX_HEALTH_FAILURES) await recycleRuntime(`${healthFailures} health probes failed`);
+  // Confirm a failure quickly instead of waiting a full interval.
+  else if (healthFailures > 0) setTimeout(() => void healthCheck(), 5_000);
 }
 
 function statusPayload() {
@@ -249,7 +284,14 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   }
 
   busy = true;
-  if (flow === 'testnet-transfer') lastTransferAt = Date.now();
+  if (flow === 'testnet-transfer') {
+    lastTransferAt = Date.now();
+    try {
+      writeFileSync(STATE_PATH, JSON.stringify({ lastTransferAt }), { mode: 0o600 });
+    } catch (error) {
+      console.error('[state] could not save transfer time', error);
+    }
+  }
   const rt = runtime;
   res.writeHead(200, {
     'content-type': 'application/x-ndjson; charset=utf-8',
@@ -266,6 +308,7 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   const events: EgressEvent[] = [];
   activeListener = (event) => {
     events.push(event);
+    if (event.ok) lastTrafficAt = Date.now();
     // The full URL can carry a query; host + step are enough for the log.
     const { url: _url, ...rest } = event;
     emit({ type: 'egress', event: rest });
@@ -314,7 +357,8 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
     activeListener = null;
     busy = false;
     res.end();
-    if (transportFailed) void recycleRuntime('a run lost its mixnet request');
+    // A single failed run never restarts the process; it only triggers an early probe.
+    if (transportFailed) setTimeout(() => void healthCheck(), 1_000);
   }
 }
 

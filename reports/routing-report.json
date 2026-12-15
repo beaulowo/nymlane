@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T16:18:21.101Z",
+  "generatedAt": "2026-12-15T16:43:39.427Z",
   "status": "PASS",
   "checks": {
     "allThreeFlowsMeasured": true,
@@ -547,7 +547,7 @@
       "route": "mixnet",
       "destination": "https://bsc-dataseed.bnbchain.org",
       "chain": "BSC mainnet (56)",
-      "summary": "Hosted dashboard only: an eth_blockNumber probe every few minutes through the mixnet keeps the tunnel warm and restarts it if it stalls.",
+      "summary": "Hosted dashboard only: an eth_blockNumber probe through the mixnet every 30 seconds while idle keeps the tunnel warm and replaces it if it stalls.",
       "rpcMethods": [
         "eth_blockNumber"
       ]
