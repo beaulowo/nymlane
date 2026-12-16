@@ -385,6 +385,27 @@ describe('testnet-transfer flow', () => {
     expect(progress).toContain('receipt-poll:done');
   });
 
+  it('previews exact transfer costs and cancels without signing or broadcasting', async () => {
+    for (const to of [RECIPIENT, testAccount.address]) {
+      const transport = rpcTransport(items => items.map(preflightHandler()));
+      const stages: string[] = [];
+      let reviewed = false;
+      await expect(runTestnetTransfer({
+        privateKey: TEST_KEY, to, confirm: async review => {
+          reviewed = true;
+          expect(review).toEqual({
+            from: testAccount.address, to, amount: '0.00005', balance: '0.1', nonce: 7,
+            maxFee: '0.00000252', minimumRemaining: to === RECIPIENT ? '0.09994748' : '0.09999748',
+          });
+          return false;
+        },
+      }, { transport, progress: e => stages.push(e.step) })).rejects.toThrow(/cancelled/);
+      expect(reviewed).toBe(true);
+      expect(stages).not.toContain('sign');
+      expect(transport.requests).toHaveLength(1);
+    }
+  });
+
   it('refuses to sign when the RPC chain id is not BSC testnet', async () => {
     const transport = rpcTransport((items) =>
       items.map((item) => preflightHandler({ eth_chainId: '0x1' })(item)),

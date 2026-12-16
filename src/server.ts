@@ -24,10 +24,12 @@ import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
 import { requestPath } from './core/url.js';
 import { validateAmount } from './bnb/inputs.js';
+import { relayEndpoint } from './fast-config.js';
 import { dashboardCsp } from './browser/policy.js';
 
 const ROOT = process.cwd();
-const WEB_DIR = resolve(ROOT, 'web');
+const relay = process.env.NYMLANE_RELAY_URL;
+const WEB_DIR = resolve(ROOT, relay ? 'dist/fast-web' : 'web');
 const REPORT_FILES: Record<string, string> = {
   '/routing-report.md': resolve(ROOT, 'reports/routing-report.md'),
   '/routing-report.json': resolve(ROOT, 'reports/routing-report.json'),
@@ -375,6 +377,13 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
  * which changes them on every deploy, including static-only copies with no restart.
  */
 const VERSIONED: Record<string, Array<[string, string]>> = {
+  [join(WEB_DIR, 'wallet-route.html')]: [['./browser/route.js', 'browser/route.js']],
+  [join(WEB_DIR, 'browser/route.js')]: [['./nymlane-browser.js', 'browser/nymlane-browser.js']],
+  [join(WEB_DIR, 'wallet.html')]: [
+    ['./wallet.css', 'wallet.css'],
+    ['./browser/wallet.js', 'browser/wallet.js'],
+  ],
+  [join(WEB_DIR, 'browser/wallet.js')]: [['./nymlane-browser.js', 'browser/nymlane-browser.js']],
   [join(WEB_DIR, 'index.html')]: [
     ['./styles.css', 'styles.css'],
     ['./app.js', 'app.js'],
@@ -416,7 +425,13 @@ async function serveFile(
     };
     if (brotli) headers['content-encoding'] = 'br';
     if (extname(path) === '.html') {
-      headers['content-security-policy'] = dashboardCsp();
+      headers['content-security-policy'] = dashboardCsp(
+        path === join(WEB_DIR, 'wallet.html') ? 'wallet' :
+        path === join(WEB_DIR, 'wallet-route.html') ? 'route' : 'dashboard',
+      );
+      if (relay && path === join(WEB_DIR, 'wallet.html')) {
+        headers['content-security-policy'] = headers['content-security-policy'].replace("connect-src 'self'", "connect-src 'self' " + relayEndpoint(relay).href);
+      }
       headers['referrer-policy'] = 'no-referrer';
     }
     res.writeHead(200, headers);

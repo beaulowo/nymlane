@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect a dApp | Nymlane</title>
+  <link rel="icon" href="./favicon.svg">
+  <link rel="stylesheet" href="./wallet.css">
+  <script type="module" src="./browser/demo.js"></script>
+</head>
+<body>
+<header><nav>
+  <a class="brand" href="/"><img src="./favicon.svg" alt="" width="32" height="32">Nymlane</a>
+  <a href="./wallet.html">Web wallet</a>
+</nav></header>
+<main class="demo">
+  <div class="heading"><h1>Connect a dApp</h1></div>
+  <section class="note" aria-label="BSC Testnet">
+    <div class="line"><span>BSC Testnet</span><span id="network">Chain 97</span></div>
+    <div class="amount"><strong class="pending" id="funds">Not connected</strong></div>
+    <code id="owner">Connect to share a test account with this page.</code>
+  </section>
+  <div class="actions">
+    <button id="send">Connect Nymlane</button>
+    <button id="read" hidden>Check balance</button>
+    <button id="sign" hidden>Sign message</button>
+  </div>
+  <p id="feedback" role="status">Looking for Nymlane…</p>
+  <section class="ledger">
+    <h2>Verify a signature</h2>
+    <p>Approve this one-time message in the extension. This page verifies the signature locally. No transaction or gas is required.</p>
+    <code id="challenge"></code>
+    <p id="verified" role="status"></p>
+  </section>
+</main>
+</body>
+</html>

@@ -13,7 +13,7 @@ export const NYM_API_ORIGINS = ['https://validator.nymtech.net'] as const;
  * so `wss:` cannot be narrowed further here; the page narrows its own copy to 'self'
  * after the tunnel is up (see tightenPagePolicy).
  */
-export function dashboardCsp(): string {
+export function dashboardCsp(page: 'dashboard' | 'wallet' | 'route' = 'dashboard'): string {
   return [
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
@@ -25,7 +25,8 @@ export function dashboardCsp(): string {
     "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    page === 'route' ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
+    page === 'wallet' ? "frame-src 'self'" : "frame-src 'none'",
     "object-src 'none'",
   ].join('; ');
 }

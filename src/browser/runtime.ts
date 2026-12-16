@@ -13,7 +13,10 @@
 import { getTunnelState, mixFetch } from '@nymproject/mix-fetch';
 import { runAgentQuote } from '../bnb/flows/agent-quote.js';
 import { runBalanceSync } from '../bnb/flows/balance-sync.js';
-import { BSC_MAINNET } from '../bnb/chains.js';
+import { runTestnetBalance } from '../bnb/flows/testnet-balance.js';
+import { runTestnetTransfer, type TestnetTransferInput } from '../bnb/flows/testnet-transfer.js';
+import { isAddress, zeroAddress } from 'viem';
+import { BSC_MAINNET, BSC_TESTNET } from '../bnb/chains.js';
 import { validateAmount } from '../bnb/inputs.js';
 import { MixTransport } from '../core/mix-transport.js';
 import type { EgressEvent, FlowProgressEvent } from '../core/types.js';
@@ -63,6 +66,8 @@ const PROBE_WSS = 'wss://bsc-rpc.publicnode.com';
 // for a while after each use. The WASM cannot reconnect without a page reload.
 const KEEPALIVE_MS = 30_000;
 const KEEPALIVE_WINDOW_MS = 10 * 60_000;
+const IPR_ATTEMPT_MS = 8_000;
+const IPR_MAX_ATTEMPTS = 4;
 
 const channelName = `nymlane-egress-${crypto.randomUUID()}`;
 const workerRecords: WorkerEgressRecord[] = [];
@@ -118,12 +123,16 @@ function ensureGuard(): PageGuard {
  * prepended, so the shim runs before any of the worker's own code.
  */
 function armWorkerShim(): () => void {
+  if (location.protocol === 'chrome-extension:') {
+    Object.assign(globalThis, { nymlaneChannel: channelName });
+    return () => {};
+  }
   const native = URL.createObjectURL;
   let done = false;
   URL.createObjectURL = (obj: Blob | MediaSource) => {
     if (!done && obj instanceof Blob && obj.type === 'application/javascript') {
       done = true;
-      return native.call(URL, new Blob([workerShimSource(channelName), obj], { type: obj.type }));
+      return native.call(URL, new Blob([workerShimSource(channelName, { prefetch: true }), obj], { type: obj.type }));
     }
     return native.call(URL, obj);
   };
@@ -132,29 +141,55 @@ function armWorkerShim(): () => void {
   };
 }
 
-const CLIENT_STORE = 'wasm-client-storage-smolmix-wasm';
+const STORE_PREFIX = 'wasm-client-storage-';
+const CLIENT_PREFIX = 'nymlane-';
+/** Store and lock of clients from before per-route client IDs. */
+const LEGACY_STORE = 'wasm-client-storage-smolmix-wasm';
+const LEGACY_LOCK = 'nymlane-client-store';
 
 /**
- * Deletes the stored Nym client only when no other Nymlane tab is alive. A tab holds the
- * lock for its lifetime; deleting a store another tab has open would stall this tab's setup
- * until that tab closes, so a second tab keeps the existing store instead.
+ * Every route runs a new Nym client under its own ID, so its keys and gateway registration
+ * live in their own IndexedDB store. Routes racing in other frames or tabs therefore never
+ * share or delete each other's store (reusing a stored client made its first requests time
+ * out). The route holds a lock named after its ID for its lifetime.
  */
-async function dropStaleClientStore(): Promise<void> {
+async function claimClientId(): Promise<string> {
+  const clientId = CLIENT_PREFIX + crypto.randomUUID();
   try {
-    const sole = await new Promise<boolean>((resolve) => {
-      void navigator.locks.request('nymlane-client-store', { ifAvailable: true }, (lock) => {
-        resolve(lock !== null);
-        return lock ? new Promise<void>(() => {}) : undefined;
-      });
-    });
-    if (!sole) return;
     await new Promise<void>((resolve) => {
-      const req = indexedDB.deleteDatabase(CLIENT_STORE);
-      req.onsuccess = req.onerror = req.onblocked = () => resolve();
-      setTimeout(resolve, 3_000);
+      void navigator.locks.request(clientId, (lock) => {
+        resolve();
+        return lock ? new Promise<void>(() => {}) : undefined;
+      }).catch(() => resolve());
     });
   } catch {
-    // Without Web Locks or IndexedDB the client simply reuses its store.
+    // Without Web Locks the store is still unique; it is only never swept.
+  }
+  return clientId;
+}
+
+/** Deletes stores whose route is gone. Runs in the background; setup never waits for it. */
+async function sweepClientStores(): Promise<void> {
+  const free = (name: string) =>
+    new Promise<boolean>((resolve) => {
+      void navigator.locks.request(name, { ifAvailable: true }, (lock) => resolve(lock !== null)).catch(() => resolve(false));
+    });
+  const drop = (name: string) =>
+    new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(name);
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+  try {
+    for (const { name } of await indexedDB.databases()) {
+      if (!name) continue;
+      if (name.startsWith(STORE_PREFIX + CLIENT_PREFIX)) {
+        if (await free(name.slice(STORE_PREFIX.length))) await drop(name);
+      } else if (name === LEGACY_STORE && (await free(LEGACY_LOCK))) {
+        await drop(name);
+      }
+    }
+  } catch {
+    // Leftover stores only cost disk space.
   }
 }
 
@@ -162,7 +197,7 @@ function gatewayHost(): string | null {
   return workerRecords.find((r) => r.api === 'worker.WebSocket')?.host ?? null;
 }
 
-export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: string) => void } = {}) {
+export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: string) => void; verifyWithBalance?: boolean } = {}) {
   const phase = (p: Phase, detail?: string) => {
     try {
       opts.onPhase?.(p, detail);
@@ -181,27 +216,33 @@ export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: st
   phase('connecting');
   starting = (async () => {
     const restore = armWorkerShim();
-    // smolmix keeps the Nym client's keys in one IndexedDB store. After a reload the page
-    // reconnected as the same client and its first requests timed out (seen 2 of 2 times in
-    // a browser that keeps storage; 0 failures with fresh keys), so start from a clean store.
-    await dropStaleClientStore();
-    const t = new MixTransport({ defaultTimeoutMs: 60_000 });
+    const clientId = await claimClientId();
+    void sweepClientStores();
+    const t = new MixTransport({
+      defaultTimeoutMs: 60_000,
+      // A healthy IPR answered in 0.9-3.7 s (Node and Chrome cold setups); a silent one held
+      // setup for 22 s before the client rotated. The client still picks every IPR itself.
+      setup: { clientId, iprAttemptTimeoutMs: IPR_ATTEMPT_MS, iprMaxAttempts: IPR_MAX_ATTEMPTS },
+    });
     const t0 = performance.now();
     try {
       await t.start();
-      // A gateway can accept the client while its exit never answers: every request then
-      // times out after 20-45 s (seen on real visitors). A fresh page picks a new route, so
-      // check the exit now and fail fast instead of letting the visitor's run hang.
-      await mixFetch(BSC_MAINNET.rpcUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-        signal: AbortSignal.timeout(EXIT_CHECK_MS),
-      })
-        .then((r) => r.text())
-        .catch(() => {
-          throw new Error(EXIT_UNRESPONSIVE);
-        });
+      // The wallet's first balance batch already verifies chain ID and exit reachability.
+      // Standalone SDK and dashboard callers retain the independent readiness probe.
+      if (!opts.verifyWithBalance) {
+        await mixFetch(BSC_MAINNET.rpcUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+          signal: AbortSignal.timeout(EXIT_CHECK_MS),
+        })
+          .then(async (r) => {
+            if (!r.ok || JSON.parse(await r.text()).result !== '0x38') throw new Error('Invalid BSC response');
+          })
+          .catch(() => {
+            throw new Error(EXIT_UNRESPONSIVE);
+          });
+      }
     } finally {
       restore();
     }
@@ -225,8 +266,12 @@ export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: st
 function startKeepalive(): void {
   if (keepaliveTimer) return;
   keepaliveTimer = setInterval(() => {
-    if (busy || document.hidden || Date.now() - lastUseAt > KEEPALIVE_WINDOW_MS) return;
-    void mixFetch(BSC_MAINNET.rpcUrl, {
+    // Chrome offscreen documents are hidden even while their popup is open.
+    // Keep the testnet connection warm without querying any account.
+    const extension = location.protocol === 'chrome-extension:';
+    const idle = Date.now() - lastUseAt;
+    if (busy || (!extension && document.hidden) || idle < KEEPALIVE_MS || idle > KEEPALIVE_WINDOW_MS) return;
+    void mixFetch(extension ? BSC_TESTNET.rpcUrl : BSC_MAINNET.rpcUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
@@ -245,8 +290,8 @@ async function assertTunnelUsable(): Promise<void> {
 }
 
 export async function runBrowserFlow(
-  flow: 'balance-sync' | 'agent-quote',
-  input: { address?: string; amount?: string },
+  flow: 'balance-sync' | 'agent-quote' | 'testnet-balance' | 'testnet-transfer',
+  input: { address?: string; amount?: string; transfer?: TestnetTransferInput },
   onEvent: (e: RunEvent) => void,
 ): Promise<void> {
   const emit = (e: RunEvent) => {
@@ -288,6 +333,7 @@ export async function runBrowserFlow(
         const url = new URL(args[0]);
         const base = { flowId: args[2].flowId, step: args[2].step, route: 'mixnet' as const, method: args[1].method, url: url.href, host: url.hostname, startedAt, rpcMethods: args[2].rpcMethods };
         try {
+          if (flow === 'testnet-balance') args[1] = { ...args[1], timeoutMs: 18_000 };
           const res = await transport!.request(...args);
           record({ ...base, durationMs: Math.round(performance.now() - t0r), status: res.status, ok: res.status < 400 });
           return res;
@@ -312,10 +358,20 @@ export async function runBrowserFlow(
     } else if (flow === 'agent-quote') {
       result = await runAgentQuote({ amountBnb: validateAmount(input.amount ?? '1') }, { transport: view, progress });
     } else {
-      throw new Error('This flow runs on the server only.');
+      if (flow === 'testnet-balance') {
+        if (!input.address || !isAddress(input.address)) throw new Error('Invalid address.');
+        result = await runTestnetBalance(input.address, { transport: view });
+      } else {
+        const tx = input.transfer;
+        if (flow !== 'testnet-transfer' || !tx?.to || !isAddress(tx.to) || tx.to === zeroAddress ||
+            !tx.amountTbnb || typeof tx.confirm !== 'function') throw new Error('Invalid testnet transfer.');
+        result = await runTestnetTransfer({
+          privateKey: tx.privateKey, to: tx.to, amountTbnb: validateAmount(tx.amountTbnb), confirm: tx.confirm,
+        }, { transport: view, progress });
+      }
     }
     const summary = summarize();
-    if (summary.newViolations > 0) {
+    if (summary.newViolations > 0 || summary.newBlockedAttempts > 0) {
       emit({ type: 'error', message: 'A connection outside the mixnet was attempted during this run.', summary });
     } else {
       emit({ type: 'result', result, summary });

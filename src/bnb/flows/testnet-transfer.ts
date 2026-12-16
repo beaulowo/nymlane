@@ -17,7 +17,18 @@ import { BnbRpcClient } from '../rpc.js';
 import { FlowError, RpcError, TransportError } from '../../core/errors.js';
 import type { FlowContext } from '../../core/types.js';
 
+export interface TransferReview {
+  from: Address;
+  to: Address;
+  amount: string;
+  balance: string;
+  maxFee: string;
+  minimumRemaining: string;
+  nonce: number;
+}
+
 export interface TestnetTransferInput {
+  confirm?: (review: TransferReview) => Promise<boolean>;
   /** Disposable BSC testnet-only private key. Never a mainnet key. */
   privateKey: Hex;
   /** Recipient address. Defaults to the sender (self-transfer). */
@@ -197,6 +208,16 @@ export async function runTestnetTransfer(
   } catch (error) {
     emit('preflight-batch', 'failed', error instanceof Error ? error.message : String(error));
     throw error;
+  }
+
+  if (input.confirm) {
+    const maxFee = gas * gasPrice;
+    const approved = await input.confirm({
+      from, to, amount: formatEther(value), balance: formatEther(balance),
+      maxFee: formatEther(maxFee), nonce,
+      minimumRemaining: formatEther(balance - maxFee - (from === to ? 0n : value)),
+    });
+    if (approved !== true) throw new FlowError('Transfer cancelled before signing.');
   }
 
   emit('sign', 'started', 'Signing legacy transaction locally');

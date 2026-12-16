@@ -6,10 +6,11 @@
       "DOM",
       "DOM.Iterable"
     ],
-    "types": []
+    "types": ["chrome"]
   },
   "include": [
-    "src/browser/**/*.ts"
+    "src/browser/**/*.ts",
+    "extension/popup.ts"
   ],
   "exclude": []
 }

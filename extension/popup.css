@@ -1,0 +1,101 @@
+/* Extension surfaces layered on wallet.css: html.popup (400x590) and html.approval (440x640). */
+
+/* ---------- Popup ---------- */
+html.popup{width:400px;height:590px;overflow:hidden}
+.popup body{height:100%;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.popup header{flex:none}
+.popup nav{width:auto;height:3.25rem;padding:0 .5rem 0 .9rem;gap:.15rem}
+.popup .brand{font-size:.9375rem;gap:.5rem}
+.popup .brand img{width:24px;height:24px}
+.popup nav:has(#disconnect:not([hidden])) .brand{font-size:0;gap:0}
+.popup nav button{min-height:32px;padding:0 .65rem;font-size:.8125rem}
+.popup #account{margin-left:.25rem}
+.popup #expand{width:32px;padding:0;display:grid;place-items:center;border-radius:50%}
+.popup #expand svg{width:17px;height:17px}
+
+.popup main{flex:1;min-height:0;width:auto;overflow-y:auto;overscroll-behavior:contain;padding:.75rem 1rem 1.25rem;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.popup .grid{display:block}
+.popup .heading{margin:0;justify-content:center}
+.popup h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.popup .switch button{min-height:28px;padding:0 .75rem;font-size:.75rem}
+
+/* Balance sits on the page, not in a card */
+.popup .note{background:none;border:0;padding:.85rem 0 0;border-radius:0}
+.popup #name{font-size:.8125rem}
+.popup #address{min-height:28px;font-size:.75rem}
+.popup .amount{margin:.75rem 0 .35rem;min-height:3rem;font-size:1rem}
+.popup .amount strong{font-size:2.5rem}
+.popup .amount strong.long{font-size:1.875rem}
+.popup .amount strong.pending{font-size:1.375rem}
+.popup #block{font-size:.75rem}
+.popup #sync{min-height:26px;font-size:.75rem}
+
+.popup .actions{margin-top:.75rem;gap:.25rem}
+.popup .actions button{min-height:68px;padding:.35rem .25rem;font-size:.75rem;gap:.4rem}
+.popup .actions button svg{width:38px;height:38px;padding:9px}
+.popup #watch::before{width:38px;height:38px}
+
+.popup #mobileState{display:flex;gap:.5rem;align-items:flex-start;margin-top:.6rem;padding:.1rem .15rem;font-size:.75rem;line-height:1.45;color:var(--faint);text-decoration:none;overflow-wrap:anywhere;border-radius:6px}
+.popup #mobileState::before{width:6px;height:6px;margin-top:.45em}
+.popup #mobileState:hover{color:var(--muted)}
+.popup #warning{margin-top:.6rem;padding:.55rem .75rem;font-size:.75rem}
+.popup #pending{font-size:.75rem;margin-top:.6rem}
+
+.popup .ledger{margin-top:1rem}
+.popup .tabs{gap:1.25rem}
+.popup .tabs button{min-height:36px;font-size:.875rem}
+.popup .item{padding:.7rem 0;font-size:.8125rem}
+.popup .item small,.popup .item a{font-size:.75rem}
+.popup .token b{font-size:.875rem}
+.popup .token .coin{width:32px;height:32px}
+.popup .ledger p{padding:1.25rem 0;font-size:.75rem}
+
+/* Route details stay out of the way until the status line is opened. A visible Reconnect keeps the panel shown. */
+.popup aside{margin-top:1rem;padding:1rem;border-radius:16px;scroll-margin-top:.75rem}
+.popup aside:not(:target):not(:has(#reconnect:not([hidden]))){display:none}
+.popup aside:not(:target) :is(figure,dl,.check,#ips,#probes,#export,p){display:none}
+.popup aside h2{font-size:.875rem}
+.popup #state{font-size:.75rem}
+.popup figure{margin:.75rem 0 .6rem}
+.popup #message{font-size:.75rem;padding:.6rem .75rem}
+.popup dl{margin:.75rem 0;font-size:.75rem}
+.popup .check,.popup #export,.popup #reconnect{min-height:36px;font-size:.75rem}
+.popup aside p,.popup #ips,.popup #probes{font-size:.75rem}
+
+.popup dialog{width:calc(100% - 1.5rem);max-height:calc(100% - 1.5rem);padding:1rem;border-radius:18px;overflow:auto}
+.popup dialog h2{font-size:1rem}
+.popup #close{min-height:32px;width:32px}
+.popup #detail{max-height:none}
+.popup canvas{width:184px!important;height:184px!important}
+.popup #toast{bottom:1rem;width:max-content;max-width:calc(100% - 2rem);font-size:.8125rem}
+
+/* ---------- Approval window ---------- */
+html.approval,.approval body{height:100%}
+.approval body{padding:0;overflow:hidden;background:var(--bg)}
+.approval body>:not(dialog):not(#toast){display:none!important}
+/* Shown until the request dialog opens, so the window is never blank. */
+.approval body:not(:has(dialog[open]))::before{content:'Loading request…';position:fixed;inset:0;display:grid;place-items:center;color:var(--muted);font-size:.875rem}
+
+.approval dialog[open]{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.approval dialog::backdrop{background:var(--bg);backdrop-filter:none}
+.approval dialog>.line{flex:none;padding:.85rem .75rem .85rem 1.25rem;border-bottom:1px solid var(--line)}
+.approval dialog h2{font-size:1.0625rem;overflow-wrap:anywhere}
+.approval #close{flex:none}
+
+.approval form{flex:1;min-height:0;display:flex;flex-direction:column}
+/* Request content scrolls; the decision buttons stay pinned to the bottom edge. */
+.approval #fields{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:1.25rem;border-bottom:1px solid var(--line)}
+.approval #fields>p{margin-top:.85rem;font-size:.8125rem}
+.approval #fields>#origin{margin:0 0 .5rem;padding:.75rem .9rem;border-radius:14px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:.9375rem;overflow-wrap:anywhere}
+.approval #sender{display:block;padding:0 .1rem;font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}
+.approval #fields>#detail{color:var(--ink)}
+.approval #detail{max-height:none;margin-top:.85rem;font-size:.8125rem;overflow-wrap:anywhere}
+.approval #fields>p:has(+#detail){color:var(--warn)}
+.approval #review .item{padding:.65rem 0}
+.approval #review .item:first-child{padding-top:0}
+
+.approval #error{margin:.75rem 1.25rem 0;width:auto}
+.approval #submit{flex:none;margin:.9rem 1.25rem 1.1rem;width:auto;min-height:48px}
+.approval #reject{position:absolute;left:1.25rem;bottom:1.1rem;width:calc(50% - 1.55rem);min-height:48px;margin:0;border-radius:14px;background:var(--raised);color:var(--ink);display:flex;align-items:center;justify-content:center}
+.approval #reject:hover:not(:disabled){background:var(--hover)}
+.approval form:has(#reject) #submit{margin-left:calc(50% + .3rem)}

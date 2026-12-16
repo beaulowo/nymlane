@@ -10,6 +10,99 @@ On the live site, `testnet-transfer` sends a real BSC testnet transaction from a
 
 Nymlane is a TypeScript runtime and CLI that moves BNB Chain traffic through `@nymproject/mix-fetch` so the RPC provider cannot link a wallet's requests to the user's IP. The same flows also run in the browser, through a Nym client in a Web Worker, so a visitor's IP is hidden without installing anything. It is **fail-closed**: there is no clearnet fallback, independent diagnostics watch every new TCP socket, and every flow produces timestamped evidence for a routing report.
 
+## First balance through a warm Nym gateway
+
+Run `npm run fast:local` after `npm ci`. Wait for the local wallet server to start, then open [the relay wallet](http://127.0.0.1:8810/wallet.html) or load `dist/nymlane-fast-extension` unpacked in Chrome. This is a separate extension with its own session. Back up any funded test account before changing extensions. The original builds continue to run the Nym client entirely on-device.
+
+The local launcher starts three loopback processes. Port 8811 receives [Oblivious HTTP](https://www.rfc-editor.org/rfc/rfc9458) envelopes. Port 8812 decrypts them and runs a fixed BSC testnet balance batch through a preconnected Nym tunnel. The wallet on port 8810 starts after the gateway verifies chain 97. Startup cost moves to the service. Each address lookup still waits for a live mixnet result. No cached or assumed zero is used for a new wallet.
+
+Only testnet balance reads take this path. Refresh, foreground polling and the extension's post-confirmation read use the same code. A failed relay read switches subsequent reads to the local Nym client for 60 seconds. There is no direct BSC fallback. Mainnet views, quotes and transaction submission still open the browser's Nym tunnel on demand. Private keys and signing stay on the device. The session report records the relay request separately from locally observed Nym connections.
+
+**Trust boundary.** The relay sees the IP and encrypted payload. The gateway sees the address and can link repeated reads or misreport a balance. The two processes in this demo share one machine and operator. For privacy separation, use independent operators, authenticated HTTPS endpoints and a trusted build with the gateway public key pinned. Timing correlation and operator collusion are outside this protection. The browser cannot independently verify the gateway's upstream route. The gateway applies the project's outbound guard and allows only testnet read methods.
+
+For independent deployments run `npm run fast:gateway` with `KEY_FILE` outside any web root and `PORT` (default 8788). Run `npm run fast:relay` separately with `GATEWAY_URL=https://gateway.example/ohttp` and `PORT` (default 8787). Both bind to loopback behind HTTPS reverse proxies. Restrict gateway ingress to the relay, disable request logging, limit traffic and restart the gateway on exit 75. Never share the private seed. Give only the generated `.public` file to the wallet builder. Set `NYMLANE_PUBLIC_CONFIG` to its path and `NYMLANE_RELAY_URL=https://relay.example/ohttp` for both builds and the web server. Rebuild after key rotation.
+
+Run `npm run fast:check` against the local stack for Chrome network and refresh checks. Run `npm run cold-check -- dist/nymlane-fast-extension 5 --relay` for five new Chromium profiles. It rejects local fallback results. These checks use disposable accounts and never send funds.
+
+## Chrome extension
+
+1. Run `npm ci` and `npm run build:extension`. Load `dist/nymlane-extension` as an unpacked extension in Developer mode at `chrome://extensions`. The same files are in `dist/nymlane-extension.zip`.
+2. Open Nymlane from the Chrome toolbar (Chrome 116+). The popup and expanded tab share a temporary testnet account. An offscreen document keeps the Nym worker running when the popup closes. The key lives in memory in Chrome session storage. **Back up before funding, restarting Chrome, disabling, updating or reloading the extension.** Use disposable testnet accounts only. Restore opens in a full tab for file selection.
+3. Run `npm run build:browser` and `npm run serve`, open [the sample dApp](http://127.0.0.1:8799/connect.html) and select **Connect Nymlane**. Check the requesting origin in the separate approval window. Closing it rejects the request. Check a balance and sign a one-time message. The dApp verifies the signature locally. No funds are required.
+4. Use **Disconnect sites** to clear approvals. Each connection is scoped to a single document. Navigation or a new tab needs a new grant.
+
+The Manifest V3 extension runs an EIP-6963 provider and an isolated message bridge on top-level HTTPS pages and HTTP localhost/127.0.0.1. It leaves an existing `window.ethereum` in place. It supports account discovery, chain ID 97, the connected account's latest tBNB balance, readable UTF-8 `personal_sign` messages up to 512 bytes and simple native testnet transfers with fee review. Arbitrary calldata, typed data, raw signing and mainnet signing are out of scope. A message signature is public to the requesting site and may be usable outside the testnet. Reject untrusted requests.
+
+The extension starts a Nym route and one testnet balance read at installation and Chrome startup. A visible testnet wallet checks again four seconds after each read and on return to the view. A confirmed transfer triggers an immediate read, including when the popup has closed. Cached amounts are last known values while a refresh is pending. Incoming changes require a completed RPC response. A slow exit adds latency. Hidden views do not poll addresses.
+
+The worker fetches public Nym topology data in parallel during startup. A slow first testnet balance read can start a spare Nym connection after nine seconds. The spare receives no wallet address until the original request has failed or timed out and its route has been closed. Transfer requests are never replayed.
+
+After building the extension, `npm run cold-check` measures three fresh Chromium launches through the first verified BSC testnet balance. It includes startup work before the popup loads and reports failed attempts separately. Each profile has a new disposable account. The measurement requires a live Nym route.
+
+`npm run balance-check` tests incoming and outgoing balance changes in a temporary, simulated extension without sending funds.
+
+Only wallet RPCs go through Nym. Visiting a dApp still exposes ordinary site traffic to that site. The extension packages the Nym worker locally. `npm run extension-check -- http://127.0.0.1:8799` uses a fresh Playwright Chromium profile to check toolbar reopening, account continuity, discovery, approvals, signature verification, real balance, network refusal and disconnect without sending a transaction.
+
+## Wallet and browser SDK
+
+Run `npm ci`, `npm run build:browser` and `npm run serve`, then open [the wallet](http://127.0.0.1:8799/wallet.html) in Chrome. The dashboard also links to it. This standalone wallet is for disposable testnet accounts only. It does not inject a provider into other sites.
+
+1. The wallet creates a fresh key in the tab. Use **Back up** before funding. Keep the encrypted JSON and its password separately. **Manage wallet** restores Nymlane backups. Reload or tab closure loses the in-memory key. **Retry** replaces only the network frame. The signer and address stay in memory. A failed lookup displays Unavailable or marks the last known balance. A displayed zero comes from BSC.
+2. **Receive** shows the address and a local QR code. With test tokens, use **Send**, review the destination, amount, maximum fee and minimum remaining balance, then approve or cancel. Only chain 97 can be signed. An uncertain broadcast is never automatically repeated. Check the local hash before retrying. The separate funded dashboard demo signs with its own server key.
+3. **Mainnet view** starts on the public burn address. Watch another address without its key. **Get quote** reads PancakeSwap V2 on mainnet. Neither action can spend mainnet funds.
+4. **Compare IPs** and **Test bypass protection** test this browser. Localhost is not a public-IP baseline. **Export session report** saves per-request route, timing, method, HTTP status, guard counts and check outcomes. It omits keys, payloads, wallet addresses and literal IP comparisons. The five-hop illustration is schematic. The session log is self-reported, separate from the recorded dashboard benchmark.
+5. Run `npm run wallet-check -- http://127.0.0.1:8799` with Chrome installed for read-only UI checks. It needs live Nym connectivity. A gateway or exit can time out. Reconnect to request a new route.
+
+The wallet loads the browser entry point built from `src/browser/sdk.ts`. Use the same module from the package on a **dedicated HTTPS page** or localhost:
+
+```js
+import { createBrowserNymlane } from 'nymlane/browser'
+
+const wallet = createBrowserNymlane()
+await wallet.connect()
+const portfolio = await wallet.getBalance('0x000000000000000000000000000000000000dEaD')
+const quote = await wallet.getQuote('0.5')
+```
+
+Serve the page with the header in `src/browser/policy.ts` and self-host assets. Browser guards apply to the whole page. Load a single client per tab. The site sees the page load and optional IP comparison, Nym sees topology and gateway traffic, and RPC requests travel through the mixnet. Opening a BscScan link intentionally leaves this protection. Only disposable testnet keys belong here. This prototype has not received an independent security audit.
+
+## Node.js SDK
+
+Use the SDK for read-only BSC mainnet access from Node.js (ESM, Node 22.17.x or later in 22.x, or Node 24.2+). Build the installable tarball from this checkout:
+
+```bash
+npm ci
+npm pack
+# In your own project:
+npm install /path/to/nymlane-0.1.0.tgz
+```
+
+```js
+import { createNymlane } from 'nymlane'
+
+const client = await createNymlane({
+  chain: 'bsc',
+  onEgress: ({ step, route, status }) => console.log(step, route, status),
+})
+try {
+  const balance = await client.getBalance({
+    address: '0x000000000000000000000000000000000000dEaD',
+  })
+  console.log(balance.native.formatted, balance.tokens)
+
+  const quote = await client.getQuote({ amountBnb: '0.5' })
+  console.log(quote.quotes, quote.gasPriceGwei)
+} finally {
+  await client.close()
+}
+```
+
+- `getBalance({ address })` returns BNB, nonce, WBNB, USDT and CAKE along with the observed block number. Raw balances are decimal strings.
+- `getQuote()` defaults to 1 BNB. Pass a positive decimal string up to 100,000 BNB with at most 18 decimal places for both PancakeSwap V2 quotes.
+- Reuse the client across calls. Startup waits for a Nym tunnel (120 s outer deadline). A failed request rejects without direct retry. If an idle tunnel stalls, close the client and create a fresh one. Closing cancels pending calls and releases the worker.
+- Each client owns a Node worker. Only calls through this client use its network guard. The host's fetch, wallet provider and other libraries keep their existing routes. The RPC still receives the queried address or quote parameters. The optional `onEgress` callback reports transport events, not proof of RPC success.
+- No keys, signing or transfers are exposed by the Node.js SDK. Browser mode and the testnet demo below belong to the dashboard.
+
 ## The three flows
 
 | Flow | Chain | What it does | Mixnet round trips |
@@ -22,11 +115,11 @@ Read-only on mainnet, always. The only write flow is on BSC testnet with a dispo
 
 ## Quick start
 
-Requires **Node.js 22.17+, 24.2+, or 25+** (Node 23/22.17/24.2 introduced full `net.client.socket` coverage that the bypass check relies on). Developed on Node 26.13.1.
+Requires **Node.js ^22.17.0 or >=24.2.0** (the runtime requires full `net.client.socket` coverage that the bypass check relies on). Developed on Node 26.13.1.
 
 ```bash
 npm install
-npm run verify                       # typecheck + 46 unit tests
+npm run verify                       # typecheck + unit tests
 npm run cli -- balance-sync --address 0x000000000000000000000000000000000000dEaD
 npm run cli -- agent-quote --amount 1
 ```
@@ -61,7 +154,7 @@ npm run build:browser   # bundles src/browser/ into web/browser/ (18.5 MB, 4 MB 
 npm run serve
 ```
 
-The dashboard's default mode runs `balance-sync` and `agent-quote` in the visitor's browser. `src/browser/runtime.ts` loads the Nym client (smolmix-wasm in a Web Worker) only when a run starts, then runs the same flow code as the server, so the BNB RPC provider sees a Nym exit instead of the visitor. `testnet-transfer` stays on the server because it signs with a server-held testnet key.
+The dashboard's default mode runs `balance-sync` and `agent-quote` in the visitor's browser. `src/browser/runtime.ts` loads the Nym client (smolmix-wasm in a Web Worker) only when a run starts, then runs the same flow code as the server, so the BNB RPC provider sees a Nym exit instead of the visitor. The dashboard transfer signs with its server-held testnet key. The standalone wallet signs locally with its own temporary key.
 
 The browser opens a WebSocket to a Nym entry gateway, usually on port 9000 or 9001. Networks that only allow ports 80 and 443 block it; choose "On the Nymlane server" there, which runs the same flow through the server's Nym client. A gateway can also accept the browser while its exit never answers. The runtime checks the exit with one `eth_chainId` right after connecting, and the dashboard then reloads the page for a new route and reruns the flow, at most twice, still only through the mixnet.
 

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c0d10">
+  <meta name="color-scheme" content="dark">
+  <title>Wallet | Nymlane</title>
+  <link rel="icon" href="./favicon.svg">
+  <link rel="stylesheet" href="./wallet.css">
+  <script type="module" src="./browser/wallet.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to wallet</a>
+<header><nav>
+  <a class="brand" href="/"><img src="./favicon.svg" width="32" height="32" alt="">Nymlane</a>
+  <a href="/#report">Routing report</a>
+  <button id="disconnect" hidden>Disconnect sites</button>
+  <button id="account">Manage wallet</button>
+</nav></header>
+<main id="main">
+  <div class="heading">
+    <h1>Wallet</h1>
+    <div class="switch" aria-label="Network" role="group">
+      <button id="test" aria-pressed="true">BSC Testnet</button>
+      <button id="mainnet" aria-pressed="false">Mainnet view</button>
+    </div>
+  </div>
+  <div class="grid">
+    <div>
+      <section class="note" aria-label="Wallet balance">
+        <div class="line"><span id="name">Test wallet</span><button id="address" title="Copy address">Preparing…</button></div>
+        <div class="amount"><strong id="balance" class="pending" role="status">Loading…</strong> <span id="unit" hidden>tBNB</span></div>
+        <div class="line"><span id="block">Preparing wallet…</span><button id="sync" data-net>Refresh</button></div>
+      </section>
+      <div class="actions">
+        <button id="send" data-net>Send</button>
+        <button id="receive">Receive</button>
+        <button id="quote" data-net>Get quote</button>
+        <button id="watch" hidden>Watch address</button>
+      </div>
+      <a id="mobileState" href="#route-panel">Opening private route…</a>
+      <p id="pending" hidden></p>
+      <p id="warning">Temporary test wallet. <button id="backup">Back up</button> before funding or reloading. Test tokens only.</p>
+      <section class="ledger">
+        <div class="tabs" role="group" aria-label="Wallet lists">
+          <button id="tokensTab" type="button" aria-pressed="true">Tokens</button>
+          <button id="activityTab" type="button" aria-pressed="false">Activity</button>
+        </div>
+        <div class="line list-head"><h2 id="listTitle">Activity</h2><span id="scope">This session</span></div>
+        <div id="nativeToken" class="item token">
+          <div><svg class="coin" aria-hidden="true" viewBox="0 0 32 32" width="36" height="36"><circle cx="16" cy="16" r="16" fill="#f0b90b"/><g fill="#14151a"><path d="m16 8.6 2.3 2.3-2.3 2.3-2.3-2.3z"/><path d="m16 18.8 2.3 2.3-2.3 2.3-2.3-2.3z"/><path d="m10.9 13.7 2.3 2.3-2.3 2.3-2.3-2.3z"/><path d="m21.1 13.7 2.3 2.3-2.3 2.3-2.3-2.3z"/><path d="m16 13.7 2.3 2.3-2.3 2.3-2.3-2.3z"/></g></svg><span><b id="nativeUnit">tBNB</b><small>BNB Smart Chain</small></span></div>
+          <div><b id="nativeAmount">…</b></div>
+        </div>
+        <div id="assets"></div><div id="activity" hidden><p>No activity this session</p></div>
+      </section>
+    </div>
+    <aside id="route-panel">
+      <div class="line"><h2>Private route</h2><span id="state" role="status">Starting…</span></div>
+      <figure aria-label="Nym five-hop route schematic">
+        <svg viewBox="0 0 334 100" aria-hidden="true">
+          <g fill="none" stroke="#2f323c" stroke-width="1.5">
+            <path d="M20 50 C70 50 80 15 100 15 S147 85 167 85 S211 15 234 15 S280 50 314 50"/>
+            <path d="M20 50 C70 50 80 85 100 85 S147 15 167 15 S211 85 234 85 S280 50 314 50"/>
+            <path d="M20 50 H314"/>
+          </g>
+          <path id="route" fill="none" stroke="#9a8fff" stroke-width="2.5" d="M20 50 C70 50 80 15 100 15 S147 50 167 50 S211 85 234 85 S280 50 314 50"/>
+          <g fill="#15171c" stroke="#3f4350" stroke-width="2">
+            <circle cx="100" cy="50" r="5"/><circle cx="100" cy="85" r="5"/><circle cx="167" cy="15" r="5"/><circle cx="167" cy="85" r="5"/><circle cx="234" cy="15" r="5"/><circle cx="234" cy="50" r="5"/>
+          </g>
+          <g fill="#9a8fff" stroke="#15171c" stroke-width="3"><circle cx="20" cy="50" r="9"/><circle cx="100" cy="15" r="8"/><circle cx="167" cy="50" r="8"/><circle cx="234" cy="85" r="8"/><circle cx="314" cy="50" r="9"/></g>
+        </svg>
+        <figcaption><span>Entry</span><span>3 mix layers</span><span>Exit</span></figcaption>
+      </figure>
+      <div id="message" role="status">Loading the Nym browser client…</div>
+      <button id="reconnect" hidden>Reconnect</button>
+      <dl>
+        <div><dt>Wallet requests</dt><dd id="count">0</dd></div>
+        <div><dt>Direct fallback</dt><dd>Disabled</dd></div>
+        <div><dt>Last request</dt><dd id="latency">Pending</dd></div>
+      </dl>
+      <button class="check" id="compare" data-net>Compare IPs</button>
+      <div id="ips"></div>
+      <button class="check" id="probe" data-net>Test bypass protection</button>
+      <div id="probes"></div>
+      <button id="export">Export session report</button>
+      <p>RPC providers can still see queried addresses. Transactions remain public.</p>
+    </aside>
+  </div>
+</main>
+<dialog aria-labelledby="title">
+  <div class="line"><h2 id="title"></h2><button aria-label="Close" id="close">×</button></div>
+  <form id="form" autocomplete="off">
+    <div id="fields"></div><p id="error" role="alert"></p>
+    <button id="submit">Continue</button>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

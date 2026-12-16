@@ -1,11 +1,10 @@
 {
   "name": "nymlane",
   "version": "0.1.0",
-  "private": true,
   "description": "Fail-closed Nym mixnet egress for BNB Chain wallets and agents, with a verifiable routing report.",
   "type": "module",
   "engines": {
-    "node": ">=22.17.0"
+    "node": "^22.17.0 || >=24.2.0"
   },
   "scripts": {
     "cli": "tsx src/cli.ts",
@@ -17,21 +16,55 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json",
     "verify": "npm run typecheck && vitest run",
     "build:browser": "tsx scripts/build-browser.ts",
-    "browser-evidence": "tsx scripts/browser-evidence.ts"
+    "browser-evidence": "tsx scripts/browser-evidence.ts",
+    "build:sdk": "tsc -p tsconfig.sdk.json && tsc -p tsconfig.browser-sdk.json && npm run build:browser",
+    "prepack": "npm run build:sdk",
+    "wallet-check": "tsx scripts/wallet-check.ts",
+    "build:extension": "tsx scripts/build-extension.ts",
+    "fast:gateway": "tsx scripts/fast-gateway.ts",
+    "fast:relay": "tsx scripts/fast-relay.ts",
+    "fast:check": "node scripts/fast-check.mjs",
+    "fast:local": "node scripts/fast-local.mjs",
+    "cold-check": "node scripts/cold-check.mjs",
+    "balance-check": "node scripts/balance-check.mjs",
+    "extension-check": "node scripts/extension-check.mjs"
   },
   "dependencies": {
     "@nymproject/mix-fetch": "3.1.2",
+    "hpke": "1.1.10",
+    "ohttp-ts": "0.7.3",
     "viem": "^2.41.1"
   },
   "devDependencies": {
     "@fontsource-variable/ibm-plex-sans": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
+    "@types/chrome": "^0.3.10",
     "@types/node": "^24.10.1",
+    "@types/qrcode": "^1.5.6",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.66.0",
+    "qrcode": "^1.5.4",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15"
+  },
+  "license": "MIT",
+  "files": [
+    "dist/node",
+    "dist/browser",
+    "web/browser/nymlane-browser.js",
+    "web/browser/nymlane-browser.js.LEGAL.txt"
+  ],
+  "types": "./dist/node/sdk/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/node/sdk/index.d.ts",
+      "node": "./dist/node/sdk/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser/browser/sdk.d.ts",
+      "default": "./web/browser/nymlane-browser.js"
+    }
   }
 }

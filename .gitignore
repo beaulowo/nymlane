@@ -13,3 +13,5 @@ web/.vercel/
 .nymlane-state.json
 web/browser/
 .env.demo-server
+
+nymlane-*.tgz

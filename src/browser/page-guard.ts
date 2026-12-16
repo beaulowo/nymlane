@@ -47,7 +47,7 @@ function isSameOrigin(raw: unknown): boolean {
 
 let installed: PageGuard | null = null;
 
-export function installPageGuard(onBlocked?: (attempt: PageBlockedAttempt) => void): PageGuard {
+export function installPageGuard(onBlocked?: (attempt: PageBlockedAttempt) => void, relay?: string): PageGuard {
   if (installed) return installed;
   const blocked: PageBlockedAttempt[] = [];
   const native = {
@@ -71,7 +71,9 @@ export function installPageGuard(onBlocked?: (attempt: PageBlockedAttempt) => vo
   };
 
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!isSameOrigin(input)) return Promise.reject(refuse('fetch', input));
+    const envelope = relay && input === relay && init?.method === 'POST' && init.redirect === 'error' &&
+      init.credentials === 'omit' && new Headers(init.headers).get('content-type') === 'message/ohttp-req';
+    if (!envelope && !isSameOrigin(input)) return Promise.reject(refuse('fetch', input));
     return native.fetch(input, init);
   };
 

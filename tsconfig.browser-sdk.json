@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.browser.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist/browser",
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "noEmitOnError": true
+  },
+  "include": ["src/browser/sdk.ts"]
+}

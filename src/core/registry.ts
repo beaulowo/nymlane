@@ -1,3 +1,4 @@
+import { BSC_TESTNET } from '../bnb/chains.js';
 import type { Route } from './types.js';
 
 export type FlowKind = 'user-flow' | 'nym-control' | 'benchmark' | 'website';
@@ -148,6 +149,15 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     rpcMethods: ['same as balance-sync and agent-quote'],
   },
   {
+    id: 'wallet-testnet',
+    kind: 'website',
+    route: 'mixnet',
+    destination: BSC_TESTNET.rpcUrl,
+    chain: 'BSC testnet (97)',
+    summary: 'The browser wallet reads tBNB, checks fees, signs in the tab after review and verifies the transaction receipt over Nym.',
+    rpcMethods: ['eth_chainId', 'eth_blockNumber', 'eth_getBalance', 'same as testnet-transfer'],
+  },
+  {
     id: 'browser-tunnel-keepalive',
     kind: 'website',
     route: 'mixnet',
@@ -175,6 +185,15 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     summary: "Browser mode: the visitor's Nym client fetches topology and connects to its entry gateway.",
     reason:
       'Same as nym-topology-bootstrap and nym-entry-gateway, from the browser. The page CSP allows only these besides this site; the worker shim refuses any other HTTPS.',
+  },
+  {
+    id: 'wallet-ohttp',
+    kind: 'website',
+    route: 'clearnet',
+    destination: 'Configured OHTTP relay and fixed gateway',
+    chain: 'BSC testnet (97)',
+    summary: 'Relay builds only. Encrypted testnet balance requests go to a relay. The gateway uses Nym for BSC.',
+    reason: 'A preconnected gateway avoids browser startup. The relay sees the client IP, the gateway sees the address. Independent operators are required for separation.',
   },
   {
     id: 'browser-client-ip',

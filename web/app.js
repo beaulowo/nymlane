@@ -725,6 +725,7 @@ form.addEventListener('input', (e) => { if (e.target.matches('[aria-invalid]')) 
 form.addEventListener('submit', run);
 probeButton.addEventListener('click', runCheck);
 compareButton.addEventListener('click', runCheck);
+if (new URLSearchParams(location.search).get('flow') === 'testnet-transfer') form.elements.flow.value = 'testnet-transfer';
 syncFields();
 loadReport();
 resumeReroute();
