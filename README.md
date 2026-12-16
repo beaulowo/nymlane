@@ -6,7 +6,7 @@ Track: **Nym — Network Privacy for Wallets, Apps and Agents** (BNB Privacy Hac
 
 **Live demo:** https://nymlane.0x39.tech (run a flow through a Nym client in your own browser, try to bypass it, and read the routing report)
 
-On the live site, `testnet-transfer` shows its recorded receipt instead of sending: the server holds no testnet key there. Run it yourself with the CLI below, or read the transaction hash in the routing report.
+On the live site, `testnet-transfer` sends a real BSC testnet transaction from a demo-only wallet, at most once every 10 minutes across all visitors. The wallet sends 0.00005 tBNB to itself, so each run costs only gas.
 
 Nymlane is a TypeScript runtime and CLI that moves BNB Chain traffic through `@nymproject/mix-fetch` so the RPC provider cannot link a wallet's requests to the user's IP. The same flows also run in the browser, through a Nym client in a Web Worker, so a visitor's IP is hidden without installing anything. It is **fail-closed**: there is no clearnet fallback, independent diagnostics watch every new TCP socket, and every flow produces timestamped evidence for a routing report.
 
