@@ -55,6 +55,9 @@ export interface ProbeResult {
 }
 
 const PROBE_HTTPS = BSC_MAINNET.rpcUrl;
+const EXIT_CHECK_MS = 25_000;
+/** Shown to the visitor and matched by the dashboard to reconnect through a new route. */
+export const EXIT_UNRESPONSIVE = 'The Nym exit on this route is not responding.';
 const PROBE_WSS = 'wss://bsc-rpc.publicnode.com';
 // An idle tunnel stalls after 2-3 minutes (measured on the server), so it is kept warm
 // for a while after each use. The WASM cannot reconnect without a page reload.
@@ -186,6 +189,19 @@ export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: st
     const t0 = performance.now();
     try {
       await t.start();
+      // A gateway can accept the client while its exit never answers: every request then
+      // times out after 20-45 s (seen on real visitors). A fresh page picks a new route, so
+      // check the exit now and fail fast instead of letting the visitor's run hang.
+      await mixFetch(BSC_MAINNET.rpcUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+        signal: AbortSignal.timeout(EXIT_CHECK_MS),
+      })
+        .then((r) => r.text())
+        .catch(() => {
+          throw new Error(EXIT_UNRESPONSIVE);
+        });
     } finally {
       restore();
     }

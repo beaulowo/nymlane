@@ -154,7 +154,7 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     destination: 'https://bsc-dataseed.bnbchain.org',
     chain: 'BSC mainnet (56)',
     summary:
-      'Browser mode: an eth_chainId request through the mixnet every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.',
+      'Browser mode: an eth_chainId request through the mixnet right after connecting, to reject a route whose exit does not answer, then every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.',
     rpcMethods: ['eth_chainId'],
   },
   {

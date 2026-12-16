@@ -63,7 +63,7 @@ npm run serve
 
 The dashboard's default mode runs `balance-sync` and `agent-quote` in the visitor's browser. `src/browser/runtime.ts` loads the Nym client (smolmix-wasm in a Web Worker) only when a run starts, then runs the same flow code as the server, so the BNB RPC provider sees a Nym exit instead of the visitor. `testnet-transfer` stays on the server because it signs with a server-held testnet key.
 
-The browser opens a WebSocket to a Nym entry gateway, usually on port 9000 or 9001. Networks that only allow ports 80 and 443 block it; choose "On the Nymlane server" there, which runs the same flow through the server's Nym client.
+The browser opens a WebSocket to a Nym entry gateway, usually on port 9000 or 9001. Networks that only allow ports 80 and 443 block it; choose "On the Nymlane server" there, which runs the same flow through the server's Nym client. A gateway can also accept the browser while its exit never answers. The runtime checks the exit with one `eth_chainId` right after connecting, and the dashboard then reloads the page for a new route and reruns the flow, at most twice, still only through the mixnet.
 
 Four layers keep the browser from reaching BNB directly:
 

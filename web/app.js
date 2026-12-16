@@ -505,6 +505,54 @@ function setBusy(busy) {
   if (!busy) updateRunAvailability();
 }
 
+// A route whose exit never answers stays broken for the life of the page (the Nym client
+// can start once per page), so a reload is the only way to get a new one. The run is
+// carried across the reload and retried at most twice, still only through the mixnet.
+const REROUTE_KEY = 'nymlane-reroute';
+const MAX_REROUTES = 2;
+const GIVE_UP_HINT = ' Several Nym routes didn’t answer. Try again later or select the Nymlane server.';
+let resumedAttempt = 0;
+
+function unresponsiveRoute(message) {
+  return /not responding|timed out/i.test(message ?? '');
+}
+
+function reroute(flow, input) {
+  let attempt = 1;
+  try { attempt = (JSON.parse(sessionStorage.getItem(REROUTE_KEY))?.attempt ?? 0) + 1; } catch {}
+  if (attempt > MAX_REROUTES) {
+    sessionStorage.removeItem(REROUTE_KEY);
+    return false;
+  }
+  sessionStorage.setItem(REROUTE_KEY, JSON.stringify({ flow, input, attempt }));
+  logLine('step', 'setup', `This route isn’t answering. Reconnecting through another Nym route (${attempt} of ${MAX_REROUTES})…`);
+  setBoard('running', 'Rerouting…');
+  setTimeout(() => location.reload(), 1500);
+  return true;
+}
+
+function resumeReroute() {
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(REROUTE_KEY)); } catch {}
+  if (!pending) return;
+  resumedAttempt = pending.attempt;
+  const flowInput = form.querySelector(`input[name="flow"][value="${pending.flow}"]`);
+  if (!flowInput) return sessionStorage.removeItem(REROUTE_KEY);
+  form.querySelector('input[name="mode"][value="browser"]').checked = true;
+  preferredMode = 'browser';
+  flowInput.checked = true;
+  if (pending.input.address) $('run-address').value = pending.input.address;
+  if (pending.input.amount) $('run-amount').value = pending.input.amount;
+  syncFields();
+  const startedAt = Date.now();
+  const tick = () => {
+    if (!runButton.disabled) return form.requestSubmit();
+    if (Date.now() - startedAt < 20_000) setTimeout(tick, 250);
+    else sessionStorage.removeItem(REROUTE_KEY);
+  };
+  tick();
+}
+
 async function getBrowserClient(progress) {
   if (!browserClient) {
     progress('Downloading the mixnet client (about 4 MB)…');
@@ -524,6 +572,7 @@ async function getBrowserClient(progress) {
       progress(`Connected to Nym in ${seconds(setupMs)}.`);
     } catch (error) {
       console.error('[nymlane] mixnet setup failed', error);
+      if (/not responding/i.test(error.message ?? '')) throw error;
       throw new Error('Couldn’t connect to a Nym gateway. Some networks block the gateway ports (usually 9000 or 9001). Reload the page to retry or select the Nymlane server.');
     }
   }
@@ -608,6 +657,7 @@ async function run(event) {
   }
   showError(null);
 
+  let rerouting = false;
   setBusy(true);
   runStart = performance.now();
   runButton.textContent = 'Crossing the mixnet…';
@@ -616,6 +666,10 @@ async function run(event) {
   $('board-result').hidden = true;
   $('board-foot').hidden = true;
   setBoard('running', 'Running…');
+  if (resumedAttempt) {
+    logLine('step', 'setup', `New page, new Nym route (retry ${resumedAttempt} of ${MAX_REROUTES}).`);
+    resumedAttempt = 0;
+  }
   if (matchMedia('(max-width: 62rem)').matches) board.scrollIntoView({ block: 'start' });
 
   try {
@@ -625,14 +679,33 @@ async function run(event) {
         logLine('step', 'setup', message);
       });
       runButton.textContent = 'Crossing the mixnet…';
-      await client.runBrowserFlow(flow, input, handleEvent);
+      await client.runBrowserFlow(flow, input, (event) => {
+        if (rerouting) return;
+        if (event.type === 'error' && unresponsiveRoute(event.message)) {
+          if (reroute(flow, input)) {
+            rerouting = true;
+            return;
+          }
+          event = { ...event, message: event.message + GIVE_UP_HINT };
+        }
+        if (event.type === 'result' || event.type === 'error') sessionStorage.removeItem(REROUTE_KEY);
+        handleEvent(event);
+      });
     } else {
       await runServerFlow({ flow, ...input });
     }
     if (board.dataset.state === 'running') handleEvent({ type: 'error', message: 'The run ended without a result.' });
   } catch (error) {
-    if (board.dataset.state === 'running') handleEvent({ type: 'error', message: error.message ?? String(error) });
+    const message = error.message ?? String(error);
+    if (inBrowser() && !rerouting && unresponsiveRoute(message)) {
+      if (reroute(flow, input)) rerouting = true;
+      else handleEvent({ type: 'error', message: message + GIVE_UP_HINT });
+    } else if (board.dataset.state === 'running') {
+      sessionStorage.removeItem(REROUTE_KEY);
+      handleEvent({ type: 'error', message });
+    }
   } finally {
+    if (rerouting) return;
     if (inBrowser()) {
       if (browserReady) showDirectHosts();
     } else {
@@ -654,3 +727,4 @@ probeButton.addEventListener('click', runCheck);
 compareButton.addEventListener('click', runCheck);
 syncFields();
 loadReport();
+resumeReroute();
