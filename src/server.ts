@@ -77,6 +77,8 @@ let runtimeError: string | null = null;
 let runtimeStartedAt: string | null = null;
 let activeListener: ((event: EgressEvent) => void) | null = null;
 let busy = false;
+// Pending while the periodic probe holds the lock, so a run can wait for it.
+let probing: Promise<void> | null = null;
 // Persisted so a restart cannot reset the testnet transfer spacing.
 const STATE_PATH = resolve(ROOT, '.nymlane-state.json');
 let lastTransferAt = 0;
@@ -166,6 +168,8 @@ async function healthCheck(): Promise<void> {
   if (healthFailures === 0 && Date.now() - lastTrafficAt < HEALTH_INTERVAL_MS) return;
   // Claim the lock before any await so a run cannot start in between and lose its lock.
   busy = true;
+  let probeDone!: () => void;
+  probing = new Promise((resolve) => (probeDone = resolve));
   const rt = runtime;
   let ok = false;
   let failedState: string | null = null;
@@ -175,6 +179,8 @@ async function healthCheck(): Promise<void> {
     else ok = await probe(rt);
   } finally {
     busy = false;
+    probing = null;
+    probeDone();
   }
   if (failedState) {
     await recycleRuntime(`tunnel reported ${failedState}`);
@@ -256,6 +262,8 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
     sendJson(res, 400, { error: 'Unknown flow.' });
     return;
   }
+  // The probe usually takes about a second. Refusing a visitor for it would look like a failed run.
+  if (probing) await probing;
   if (!runtime || runtimeState !== 'ready') {
     sendJson(res, 503, { error: 'The mixnet tunnel is not ready yet. Try again shortly.' });
     return;
