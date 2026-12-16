@@ -24,7 +24,7 @@ Requires **Node.js 22.17+, 24.2+, or 25+** (Node 23/22.17/24.2 introduced full `
 
 ```bash
 npm install
-npm run verify                       # typecheck + 38 unit tests
+npm run verify                       # typecheck + 40 unit tests
 npm run cli -- balance-sync --address 0x000000000000000000000000000000000000dEaD
 npm run cli -- agent-quote --amount 1
 ```

@@ -22,6 +22,7 @@ import { TransportError } from './core/errors.js';
 import { getTunnelState } from '@nymproject/mix-fetch';
 import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
+import { requestPath } from './core/url.js';
 
 const ROOT = process.cwd();
 const WEB_DIR = resolve(ROOT, 'web');
@@ -396,8 +397,12 @@ async function serveFile(res: http.ServerResponse, path: string, cache: string):
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
-  const path = url.pathname;
+  // An exception here would end the process, so one malformed request could take the site down.
+  const path = requestPath(req.url);
+  if (path === null) {
+    sendJson(res, 400, { error: 'Invalid request URL.' });
+    return;
+  }
 
   void (async () => {
     if (path === '/api/status' && req.method === 'GET') {

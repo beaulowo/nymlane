@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RoutePolicyError } from '../src/core/errors.js';
-import { parseHttpsUrl } from '../src/core/url.js';
+import { parseHttpsUrl, requestPath } from '../src/core/url.js';
 
 describe('parseHttpsUrl', () => {
   it('accepts HTTPS URLs and normalizes protocol case', () => {
@@ -26,5 +26,17 @@ describe('parseHttpsUrl', () => {
   it('rejects garbage', () => {
     expect(() => parseHttpsUrl('not a url')).toThrow(RoutePolicyError);
     expect(() => parseHttpsUrl('')).toThrow(RoutePolicyError);
+  });
+});
+
+describe('requestPath', () => {
+  it('returns the path without the query', () => {
+    expect(requestPath('/api/status?x=1')).toBe('/api/status');
+    expect(requestPath(undefined)).toBe('/');
+  });
+
+  it('returns null instead of throwing on a malformed target', () => {
+    expect(requestPath('//')).toBeNull();
+    expect(requestPath('http://[')).toBeNull();
   });
 });

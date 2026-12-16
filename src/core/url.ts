@@ -23,3 +23,12 @@ export function parseHttpsUrl(raw: string): URL {
 export function hostOf(url: URL): string {
   return url.hostname.toLowerCase();
 }
+
+/** Path of an incoming request, or null when the request target is not a valid URL (for example `//`). */
+export function requestPath(target: string | undefined): string | null {
+  try {
+    return new URL(target ?? '/', 'http://localhost').pathname;
+  } catch {
+    return null;
+  }
+}
