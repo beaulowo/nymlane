@@ -524,7 +524,7 @@ async function getBrowserClient(progress) {
       progress(`Connected to Nym in ${seconds(setupMs)}.`);
     } catch (error) {
       console.error('[nymlane] mixnet setup failed', error);
-      throw new Error('Couldn’t connect to a Nym gateway. Reload the page to retry.');
+      throw new Error('Couldn’t connect to a Nym gateway. Some networks block the gateway ports (usually 9000 or 9001). Reload the page to retry or select the Nymlane server.');
     }
   }
   return browserClient;

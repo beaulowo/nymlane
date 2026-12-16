@@ -6,6 +6,8 @@ Track: **Nym — Network Privacy for Wallets, Apps and Agents** (BNB Privacy Hac
 
 **Live demo:** https://nymlane.0x39.tech (run a flow through a Nym client in your own browser, try to bypass it, and read the routing report)
 
+On the live site, `testnet-transfer` shows its recorded receipt instead of sending: the server holds no testnet key there. Run it yourself with the CLI below, or read the transaction hash in the routing report.
+
 Nymlane is a TypeScript runtime and CLI that moves BNB Chain traffic through `@nymproject/mix-fetch` so the RPC provider cannot link a wallet's requests to the user's IP. The same flows also run in the browser, through a Nym client in a Web Worker, so a visitor's IP is hidden without installing anything. It is **fail-closed**: there is no clearnet fallback, independent diagnostics watch every new TCP socket, and every flow produces timestamped evidence for a routing report.
 
 ## The three flows
@@ -60,6 +62,8 @@ npm run serve
 ```
 
 The dashboard's default mode runs `balance-sync` and `agent-quote` in the visitor's browser. `src/browser/runtime.ts` loads the Nym client (smolmix-wasm in a Web Worker) only when a run starts, then runs the same flow code as the server, so the BNB RPC provider sees a Nym exit instead of the visitor. `testnet-transfer` stays on the server because it signs with a server-held testnet key.
+
+The browser opens a WebSocket to a Nym entry gateway, usually on port 9000 or 9001. Networks that only allow ports 80 and 443 block it; choose "On the Nymlane server" there, which runs the same flow through the server's Nym client.
 
 Four layers keep the browser from reaching BNB directly:
 
