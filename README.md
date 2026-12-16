@@ -4,6 +4,8 @@
 
 Track: **Nym — Network Privacy for Wallets, Apps and Agents** (BNB Privacy Hackathon).
 
+**Live demo:** https://nymlane.0x39.tech (run a flow through the mixnet and read the routing report)
+
 Nymlane is a local-first TypeScript runtime and CLI that moves BNB Chain traffic through `@nymproject/mix-fetch` so the RPC provider cannot link a wallet's requests to the user's IP. It is **fail-closed**: there is no clearnet fallback, independent diagnostics watch every new TCP socket, and every flow produces timestamped evidence for a routing report.
 
 ## The three flows
