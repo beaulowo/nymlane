@@ -26,7 +26,7 @@ Run `npm run fast:check` against the local stack for Chrome network and refresh 
 
 ## Chrome extension
 
-1. Run `npm ci` and `npm run build:extension`. Load `dist/nymlane-extension` as an unpacked extension in Developer mode at `chrome://extensions`. The same files are in `dist/nymlane-extension.zip`.
+1. Run `npm ci` and `npm run build:extension`. Load `dist/nymlane-extension` as an unpacked extension in Developer mode at `chrome://extensions`. The same files are in `dist/nymlane-extension.zip`. To skip the build, download `nymlane-extension-v0.2.0.zip` from the [latest release](https://github.com/beaulowo/nymlane/releases/latest), unzip it and load the folder.
 2. Open Nymlane from the Chrome toolbar (Chrome 116+). The popup and expanded tab share a temporary testnet account. An offscreen document keeps the Nym worker running when the popup closes. The key lives in memory in Chrome session storage. **Back up before funding, restarting Chrome, disabling, updating or reloading the extension.** Use disposable testnet accounts only. Restore opens in a full tab for file selection.
 3. Run `npm run build:browser` and `npm run serve`, open [the sample dApp](http://127.0.0.1:8799/connect.html) and select **Connect Nymlane**. Check the requesting origin in the separate approval window. Closing it rejects the request. Check a balance and sign a one-time message. The dApp verifies the signature locally. No funds are required.
 4. Use **Disconnect sites** to clear approvals. Each connection is scoped to a single document. Navigation or a new tab needs a new grant.
