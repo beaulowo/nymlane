@@ -105,7 +105,7 @@ docs/product-brief.md   Day 2 decision record: product, flows, outbound map, gua
 - `net.client.socket` reports new TCP connections only, not UDP/QUIC, DNS lookups, or reused keep-alive sockets. The monitor is detection-only; the in-process guard is the enforcement.
 - The mixnet hides the user's IP from the destination. The destination still sees request payloads (addresses, quotes, signed transactions) and timing; the exit gateway sees destination hostnames while TLS protects payloads.
 - Nym's own bootstrap (`https://validator.nymtech.net`) and entry-gateway WebSocket are clearnet by design; both are listed with reasons in the outbound registry and the report.
-- Not post-quantum. Nym's Sphinx packets, the RPC providers' TLS, and BSC's ECDSA signatures all rely on classical elliptic-curve cryptography, so traffic recorded today could be decrypted by a future quantum computer.
+- Not post-quantum. Nym's Sphinx packets and the RPC endpoints' TLS use classical elliptic-curve key exchange, so traffic recorded today could be decrypted by a future quantum computer. BSC's ECDSA signatures are classical too; the risk there is forgery, not decryption.
 - On-chain address privacy is out of scope for this track, as are MEV-sensitive swaps, grid trading, bulk uploads, and B402 merchant-to-facilitator traffic.
 
 ## Configuration
