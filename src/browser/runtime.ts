@@ -64,6 +64,7 @@ const KEEPALIVE_WINDOW_MS = 10 * 60_000;
 const channelName = `nymlane-egress-${crypto.randomUUID()}`;
 const workerRecords: WorkerEgressRecord[] = [];
 const cspViolations: CspViolation[] = [];
+const refusedHosts = new Set<string>();
 let guard: PageGuard | null = null;
 let transport: MixTransport | null = null;
 let starting: Promise<{ setupMs: number; gatewayHost: string | null }> | null = null;
@@ -78,7 +79,11 @@ function ensureGuard(): PageGuard {
     workerRecords.push(ev.data);
   };
   document.addEventListener('securitypolicyviolation', (ev) => {
-    // Only refused connections count; an extension's injected style or script is not egress.
+    // Anything the CSP refused never left the browser, whatever the directive (the CDN's
+    // injected analytics script is one), so it is excluded from the contacted hosts.
+    const refusedHost = hostOfUrl(ev.blockedURI);
+    if (refusedHost) refusedHosts.add(refusedHost);
+    // Only refused connections count as egress attempts; an injected style or script is not.
     if (ev.effectiveDirective !== 'connect-src') return;
     cspViolations.push({
       blockedURI: ev.blockedURI,
@@ -86,6 +91,21 @@ function ensureGuard(): PageGuard {
       at: new Date().toISOString(),
     });
   });
+  // The CDN's analytics script is refused while the page loads, before this module exists,
+  // so the buffered Reporting API supplies those earlier refusals.
+  try {
+    new ReportingObserver(
+      (reports) => {
+        for (const r of reports) {
+          const h = hostOfUrl((r.body as { blockedURL?: string } | null)?.blockedURL ?? '');
+          if (h) refusedHosts.add(h);
+        }
+      },
+      { types: ['csp-violation'], buffered: true },
+    ).observe();
+  } catch {
+    // Older browsers: refusals after this point are still caught by the event listener.
+  }
   guard = installPageGuard();
   return guard;
 }
@@ -107,6 +127,32 @@ function armWorkerShim(): () => void {
   return () => {
     URL.createObjectURL = native;
   };
+}
+
+const CLIENT_STORE = 'wasm-client-storage-smolmix-wasm';
+
+/**
+ * Deletes the stored Nym client only when no other Nymlane tab is alive. A tab holds the
+ * lock for its lifetime; deleting a store another tab has open would stall this tab's setup
+ * until that tab closes, so a second tab keeps the existing store instead.
+ */
+async function dropStaleClientStore(): Promise<void> {
+  try {
+    const sole = await new Promise<boolean>((resolve) => {
+      void navigator.locks.request('nymlane-client-store', { ifAvailable: true }, (lock) => {
+        resolve(lock !== null);
+        return lock ? new Promise<void>(() => {}) : undefined;
+      });
+    });
+    if (!sole) return;
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(CLIENT_STORE);
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      setTimeout(resolve, 3_000);
+    });
+  } catch {
+    // Without Web Locks or IndexedDB the client simply reuses its store.
+  }
 }
 
 function gatewayHost(): string | null {
@@ -132,6 +178,10 @@ export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: st
   phase('connecting');
   starting = (async () => {
     const restore = armWorkerShim();
+    // smolmix keeps the Nym client's keys in one IndexedDB store. After a reload the page
+    // reconnected as the same client and its first requests timed out (seen 2 of 2 times in
+    // a browser that keeps storage; 0 failures with fresh keys), so start from a clean store.
+    await dropStaleClientStore();
     const t = new MixTransport({ defaultTimeoutMs: 60_000 });
     const t0 = performance.now();
     try {
@@ -274,11 +324,15 @@ function hostOfUrl(raw: string): string | null {
 export function getBrowserEvidence() {
   const hosts = new Set<string>([location.hostname]);
   // Chrome also writes Resource Timing entries for requests the CSP refused; those never
-  // left the browser, so hosts with a matching violation are not counted as contacted.
-  const refused = new Set(cspViolations.map((v) => hostOfUrl(v.blockedURI)).filter(Boolean));
-  for (const entry of performance.getEntriesByType('resource')) {
+  // left the browser, so refused hosts are not counted as contacted. Scripts, styles, fonts
+  // and images are 'self' only under the dashboard CSP, so a cross-origin entry of that kind
+  // (the CDN's injected analytics script) was refused even when no report reached the page.
+  const connectInitiators = new Set(['fetch', 'xmlhttprequest', 'beacon', 'other']);
+  for (const entry of performance.getEntriesByType('resource') as PerformanceResourceTiming[]) {
     const h = hostOfUrl(entry.name);
-    if (h && !refused.has(h)) hosts.add(h);
+    if (!h || refusedHosts.has(h)) continue;
+    if (h !== location.hostname && !connectInitiators.has(entry.initiatorType)) continue;
+    hosts.add(h);
   }
   for (const r of workerRecords) if (r.allowed && r.host) hosts.add(r.host);
   return {
