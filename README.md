@@ -123,4 +123,4 @@ No API keys, analytics, or third-party RPC credentials are used. Flows talk dire
 
 ## License
 
-MIT
+MIT. Bundled IBM Plex fonts in `web/fonts/` are licensed under the [SIL Open Font License 1.1](web/fonts/OFL.txt).
