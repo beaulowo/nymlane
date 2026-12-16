@@ -12,3 +12,4 @@ web/.vercel/
 .playwright-mcp/
 .nymlane-state.json
 web/browser/
+.env.demo-server
