@@ -245,6 +245,7 @@ code {
   touch-action: manipulation;
 }
 .btn:active { transform: scale(0.97); }
+a, button, .flow-option { -webkit-tap-highlight-color: transparent; }
 .btn-primary { background: var(--mix); color: #fff; }
 .btn-primary:hover { background: var(--mix-strong); color: #fff; }
 .btn-quiet { background: transparent; color: var(--ink); border-color: var(--line-strong); }
@@ -327,8 +328,8 @@ code {
 }
 .barrier circle { fill: var(--clear); }
 .barrier path { stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
-.svg-h { font: 700 16px var(--font-head); }
-.svg-m { font: 400 13px var(--font-body); fill: var(--ink-3); }
+.svg-h { font: 700 17px var(--font-head); }
+.svg-m { font: 400 14px var(--font-body); fill: var(--ink-3); }
 .svg-node { font: 600 15px var(--font-head); fill: var(--ink); }
 .clearnet-text { fill: var(--clear); }
 .mixnet-text { fill: var(--mix); }
@@ -392,7 +393,7 @@ code {
 /* Sections */
 .section { padding-block: clamp(3rem, 7vw, 5.5rem); }
 .section + .section { border-top: 1px solid var(--line); }
-.section-head { max-width: 44rem; margin-bottom: 2rem; }
+.section-head { max-width: 44rem; margin-bottom: 2.5rem; }
 .section-head h2 {
   font-size: clamp(1.9rem, 3.6vw, 2.75rem);
   line-height: 1.05;
@@ -405,7 +406,7 @@ code {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 1.5rem;
-  align-items: start;
+  align-items: stretch;
 }
 .runner-form { display: grid; gap: 1.25rem; }
 .flow-picker { border: 0; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
@@ -487,7 +488,6 @@ code {
   border-radius: var(--r-lg);
   display: grid;
   grid-template-rows: auto minmax(14rem, 1fr) auto auto;
-  min-height: 26rem;
   overflow: hidden;
 }
 .board-head {
@@ -524,7 +524,7 @@ code {
 .board-log {
   padding: 0.9rem 1.1rem;
   overflow-y: auto;
-  max-height: 22rem;
+  min-height: 0;
   font: 400 0.875rem/1.6 var(--font-mono);
 }
 .board-empty { color: var(--board-dim); font-family: var(--font-body); font-size: 0.95rem; }
@@ -650,7 +650,7 @@ code {
 .data-table th:first-child, .data-table td:first-child { text-align: left; padding-left: 0; }
 .data-table th:last-child, .data-table td:last-child { padding-right: 0; }
 .data-table thead th { color: var(--ink-3); font-weight: 500; font-size: 0.875rem; }
-.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:last-child > * { border-bottom: 0; }
 .data-table td code { font-size: 0.875rem; }
 
 .ip-compare { display: grid; gap: 0.75rem; }
@@ -687,10 +687,18 @@ code {
   gap: 0.75rem;
   margin: 0 0 1rem;
 }
-.bypass-figures div { background: var(--surface-2); border-radius: var(--r-md); padding: 0.7rem 0.8rem; }
+.bypass-figures div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.35rem;
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  padding: 0.75rem 0.85rem;
+}
 .bypass-figures dt { color: var(--ink-3); font-size: 0.85rem; }
 .bypass-figures dd {
-  margin: 0.15rem 0 0;
+  margin: 0;
   font: 700 1.5rem/1.1 var(--font-head);
   font-variant-numeric: tabular-nums;
 }
@@ -750,7 +758,7 @@ code {
 .flow-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .flow-item {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-template-columns: 5.25rem minmax(0, 1fr);
   gap: 1rem;
   padding: 0.9rem 1rem;
   background: var(--surface);
@@ -834,6 +842,13 @@ code {
   .ip-ms { grid-column: 2; }
   .bypass-figures { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .run-button { justify-self: stretch; }
+  .board { grid-template-rows: auto minmax(10rem, auto) auto auto; }
+  .board-log { max-height: 24rem; }
+  .lane-map-canvas { padding: 0.25rem; }
+  /* The diagram scales down with the viewport; larger user units keep labels near 12px. */
+  .svg-h { font-size: 20px; }
+  .svg-m { font-size: 17px; }
+  .svg-node { font-size: 18px; }
 }
 @media (max-width: 420px) {
   .status-cells { grid-template-columns: minmax(0, 1fr); }

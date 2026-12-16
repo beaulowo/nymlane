@@ -272,7 +272,7 @@ function renderRecordedStatus() {
 }
 
 function renderLiveStatus(s) {
-  const uptime = s.startedAt ? `live since ${new Date(s.startedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : '';
+  const uptime = s.startedAt ? `up since ${new Date(s.startedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : '';
   $('status-source').textContent = s.state === 'ready'
     ? `Live from this server, ${uptime}, ${s.runsServed} run${s.runsServed === 1 ? '' : 's'} served`
     : 'Live from this server';
@@ -350,7 +350,7 @@ function updateRunAvailability() {
   const s = lastStatus;
   const flow = selectedFlow();
   let reason = null;
-  if (s?.state !== 'ready') reason = 'Waiting for the tunnel';
+  if (s?.state !== 'ready') reason = 'Waiting for the tunnel…';
   else if (flow === 'testnet-transfer' && !s.transfer.configured) reason = 'Testnet transfers are off here';
   else if (flow === 'testnet-transfer' && s.transfer.availableAt && new Date(s.transfer.availableAt) > new Date()) {
     const mins = Math.ceil((new Date(s.transfer.availableAt) - Date.now()) / 60_000);
