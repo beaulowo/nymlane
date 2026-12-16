@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T16:43:39.427Z",
+  "generatedAt": "2026-12-16T06:12:39.923Z",
   "status": "PASS",
   "checks": {
     "allThreeFlowsMeasured": true,
@@ -9,7 +9,8 @@
     "noViolations": true,
     "noAppPhaseNativeConnections": true,
     "allAppEgressMixnet": true,
-    "allDirectEgressClearnet": true
+    "allDirectEgressClearnet": true,
+    "browserMode": true
   },
   "evidenceFile": "benchmark-1797349610791.json",
   "collectedAt": {
@@ -553,6 +554,54 @@
       ]
     },
     {
+      "id": "browser-user-flows",
+      "kind": "website",
+      "route": "mixnet",
+      "destination": "https://bsc-dataseed.bnbchain.org",
+      "chain": "BSC mainnet (56)",
+      "summary": "Browser mode: balance-sync and agent-quote run in the visitor's browser through a Nym client in a Web Worker, so the RPC provider sees a Nym exit instead of the visitor.",
+      "rpcMethods": [
+        "same as balance-sync and agent-quote"
+      ]
+    },
+    {
+      "id": "browser-tunnel-keepalive",
+      "kind": "website",
+      "route": "mixnet",
+      "destination": "https://bsc-dataseed.bnbchain.org",
+      "chain": "BSC mainnet (56)",
+      "summary": "Browser mode: an eth_chainId request through the mixnet every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.",
+      "rpcMethods": [
+        "eth_chainId"
+      ]
+    },
+    {
+      "id": "browser-exit-ip-echo",
+      "kind": "website",
+      "route": "mixnet",
+      "destination": "https://api.ipify.org",
+      "chain": null,
+      "summary": "Browser mode, on request: source-IP echo through the mixnet, shown next to the address this site sees, so the visitor can compare the two."
+    },
+    {
+      "id": "browser-nym-control",
+      "kind": "nym-control",
+      "route": "clearnet",
+      "destination": "https://validator.nymtech.net, wss://<entry-gateway>",
+      "chain": null,
+      "summary": "Browser mode: the visitor's Nym client fetches topology and connects to its entry gateway.",
+      "reason": "Same as nym-topology-bootstrap and nym-entry-gateway, from the browser. The page CSP allows only these besides this site; the worker shim refuses any other HTTPS."
+    },
+    {
+      "id": "browser-client-ip",
+      "kind": "website",
+      "route": "clearnet",
+      "destination": "dashboard origin (self-hosted)",
+      "chain": null,
+      "summary": "Browser mode, on request: this site tells the visitor which IP address it sees for them.",
+      "reason": "The visitor already sends this IP to the site when loading the page; it is returned to them only and not stored."
+    },
+    {
       "id": "dashboard-static-assets",
       "kind": "website",
       "route": "clearnet",
@@ -561,5 +610,142 @@
       "summary": "Browser loads the dashboard HTML/CSS/JS from its own origin.",
       "reason": "The browser must load the app itself. No wallet address, RPC payload, or API credential is in these requests."
     }
-  ]
+  ],
+  "browserMode": {
+    "evidenceFile": "browser-2026-12-16T06-11-15-586Z.json",
+    "collectedAt": {
+      "startedAt": "2026-12-16T06:11:15.586Z",
+      "finishedAt": "2026-12-16T06:12:26.803Z"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "checks": {
+      "setup": true,
+      "flowsSucceeded": true,
+      "exitIpDiffers": true,
+      "probesBlocked": true,
+      "noDirectRpcOnWire": true
+    },
+    "setupMs": 31133,
+    "flows": {
+      "balance-sync": [
+        {
+          "ok": true,
+          "wallMs": 5576,
+          "mixnetMs": 5573
+        },
+        {
+          "ok": true,
+          "wallMs": 572,
+          "mixnetMs": 571
+        },
+        {
+          "ok": true,
+          "wallMs": 1015,
+          "mixnetMs": 1014
+        }
+      ],
+      "agent-quote": [
+        {
+          "ok": true,
+          "wallMs": 1451,
+          "mixnetMs": 1451
+        },
+        {
+          "ok": true,
+          "wallMs": 1413,
+          "mixnetMs": 1413
+        },
+        {
+          "ok": true,
+          "wallMs": 1719,
+          "mixnetMs": 1717
+        }
+      ]
+    },
+    "sourceIp": {
+      "siteSees": "203.0.113.0/24",
+      "mixnetExit": "198.51.100.0/24",
+      "differ": true
+    },
+    "wire": [
+      {
+        "kind": "http",
+        "host": "static.cloudflareinsights.com",
+        "outcome": "failed: csp",
+        "count": 1
+      },
+      {
+        "kind": "http",
+        "host": "nymlane.0x39.tech",
+        "outcome": "status 200",
+        "count": 13
+      },
+      {
+        "kind": "http",
+        "host": "(blob: worker script)",
+        "outcome": "status 200",
+        "count": 1
+      },
+      {
+        "kind": "http",
+        "host": "validator.nymtech.net",
+        "outcome": "status 200",
+        "count": 7
+      },
+      {
+        "kind": "websocket",
+        "host": "silentrelay11.testnet25.capetown:9001",
+        "outcome": "opened",
+        "count": 2
+      },
+      {
+        "kind": "http",
+        "host": "bsc-dataseed.bnbchain.org",
+        "outcome": "failed: csp",
+        "count": 2
+      }
+    ],
+    "probes": [
+      {
+        "api": "fetch",
+        "target": "bsc-dataseed.bnbchain.org",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      },
+      {
+        "api": "XMLHttpRequest",
+        "target": "bsc-dataseed.bnbchain.org",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      },
+      {
+        "api": "WebSocket",
+        "target": "bsc-rpc.publicnode.com",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      },
+      {
+        "api": "EventSource",
+        "target": "bsc-dataseed.bnbchain.org",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      },
+      {
+        "api": "sendBeacon",
+        "target": "bsc-dataseed.bnbchain.org",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      }
+    ]
+  }
 }

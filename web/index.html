@@ -30,9 +30,9 @@
         <a href="#flows">Flow map</a>
         <a href="#limits">Limits</a>
       </nav>
-      <a class="status-pill" id="header-status" href="#dispatch" data-state="loading">
+      <a class="status-pill" id="header-status" href="#dispatch" data-state="recorded">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="header-status-text">Checking tunnel…</span>
+        <span id="header-status-text">Browser mode</span>
       </a>
     </div>
   </header>
@@ -170,11 +170,23 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="dispatch-title">Live runner</h2>
-          <p class="section-lede">Your browser connects directly to Nymlane. The server sends RPC requests through Nym.</p>
+          <p class="section-lede" id="run-scope" aria-live="polite"></p>
         </div>
 
         <div class="dispatch-grid">
           <form class="runner-form" id="run-form" novalidate>
+            <fieldset class="mode-picker" aria-describedby="run-scope">
+              <legend class="sr-only">Where to run the flow</legend>
+              <label>
+                <input type="radio" name="mode" value="browser" checked>
+                <span>In your browser<small id="browser-hint">Recommended</small></span>
+              </label>
+              <label>
+                <input type="radio" name="mode" value="server">
+                <span>On the Nymlane server<small id="server-hint">Faster startup</small></span>
+              </label>
+            </fieldset>
+
             <fieldset class="flow-picker">
               <legend class="sr-only">Choose a flow</legend>
 
@@ -207,7 +219,7 @@
                     <code>testnet-transfer</code>
                     <span class="chain-tag is-write">Testnet 97</span>
                   </span>
-                  <span class="flow-option-desc">Send 0.00005 tBNB and verify the receipt.</span>
+                  <span class="flow-option-desc">Send 0.00005 tBNB and verify the receipt. Server only.</span>
                 </span>
               </label>
             </fieldset>
@@ -232,7 +244,7 @@
 
             <button class="btn btn-primary run-button" id="run-button" type="submit" disabled>Checking tunnel…</button>
             <p class="form-error" id="run-error" role="alert" hidden></p>
-            <p class="form-note">If the tunnel fails, the request stops. No direct retry.</p>
+            <p class="form-note" id="run-note"></p>
           </form>
 
           <aside class="board" id="board" data-state="idle" aria-labelledby="board-title">
@@ -245,9 +257,20 @@
             </div>
             <div class="board-result" id="board-result" aria-live="polite" hidden></div>
             <footer class="board-foot" id="board-foot" aria-live="polite" hidden></footer>
+            <div class="probe" id="probe">
+              <div class="probe-head">
+                <span id="ip-hint">Comparing IPs shows your full IP on screen.</span>
+                <div class="probe-actions">
+                  <button class="btn" type="button" id="compare-button" aria-describedby="ip-hint">Compare IPs</button>
+                  <button class="btn" type="button" id="probe-button" aria-description="Test direct access to BNB RPC without wallet data.">Try to bypass</button>
+                </div>
+              </div>
+              <div id="ip-results" role="status"></div>
+              <div id="probe-results" role="status"></div>
+            </div>
           </aside>
         </div>
-        <p id="status-source" class="runner-status">Checking tunnel…</p>
+        <p id="status-source" class="runner-status" hidden></p>
       </div>
     </section>
 
@@ -270,16 +293,17 @@
           <div>
             <h3 class="limits-subhead">Who can see what</h3>
             <ul class="plain-list">
-              <li><strong>Dashboard.</strong> The server sees your browser’s IP and the inputs you submit.</li>
+              <li><strong>Nymlane.</strong> The site sees your IP when you load the page or compare IPs. Only server runs send your inputs to Nymlane.</li>
               <li><strong>RPC provider.</strong> It sees the mixnet exit IP, wallet addresses, quotes and signed transactions. It can correlate requests by content, timing and volume. On-chain activity stays public.</li>
-              <li><strong>Nym gateways.</strong> The entry sees the server’s IP. The exit sees destination hosts and traffic patterns. TLS protects request contents in transit.</li>
+              <li><strong>Nym gateways.</strong> The entry sees the IP of the browser or server running the flow. The exit sees destination hosts and traffic patterns. TLS protects request contents in transit.</li>
             </ul>
           </div>
           <div>
             <h3 class="limits-subhead">What the checks cover</h3>
             <ul class="plain-list">
               <li><strong>Application scope.</strong> Nymlane blocks direct calls in the app. Separate processes and native code require host-level controls.</li>
-              <li><strong>Connection monitoring.</strong> The independent check covers new TCP attempts. It excludes reused connections, UDP, QUIC and DNS lookups.</li>
+              <li><strong>Browser checks.</strong> The page lists direct hosts and tests five ways to reach BNB RPC. These checks cover this page only.</li>
+              <li><strong>Server checks.</strong> The independent monitor covers new TCP attempts. It excludes reused connections, UDP, QUIC and DNS lookups.</li>
               <li><strong>Tunnel setup.</strong> Nym connects directly to discover the network and reach its entry gateway. These connections can reopen during a run.</li>
             </ul>
           </div>

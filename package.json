@@ -14,8 +14,10 @@
     "report": "tsx scripts/build-report.ts",
     "serve": "tsx src/server.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "verify": "tsc --noEmit && vitest run"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json",
+    "verify": "npm run typecheck && vitest run",
+    "build:browser": "tsx scripts/build-browser.ts",
+    "browser-evidence": "tsx scripts/browser-evidence.ts"
   },
   "dependencies": {
     "@nymproject/mix-fetch": "3.1.2",
@@ -26,6 +28,8 @@
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
     "@types/node": "^24.10.1",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15"

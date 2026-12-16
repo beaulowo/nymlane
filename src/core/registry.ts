@@ -138,6 +138,54 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     rpcMethods: ['eth_blockNumber'],
   },
   {
+    id: 'browser-user-flows',
+    kind: 'website',
+    route: 'mixnet',
+    destination: 'https://bsc-dataseed.bnbchain.org',
+    chain: 'BSC mainnet (56)',
+    summary:
+      "Browser mode: balance-sync and agent-quote run in the visitor's browser through a Nym client in a Web Worker, so the RPC provider sees a Nym exit instead of the visitor.",
+    rpcMethods: ['same as balance-sync and agent-quote'],
+  },
+  {
+    id: 'browser-tunnel-keepalive',
+    kind: 'website',
+    route: 'mixnet',
+    destination: 'https://bsc-dataseed.bnbchain.org',
+    chain: 'BSC mainnet (56)',
+    summary:
+      'Browser mode: an eth_chainId request through the mixnet every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.',
+    rpcMethods: ['eth_chainId'],
+  },
+  {
+    id: 'browser-exit-ip-echo',
+    kind: 'website',
+    route: 'mixnet',
+    destination: 'https://api.ipify.org',
+    chain: null,
+    summary:
+      'Browser mode, on request: source-IP echo through the mixnet, shown next to the address this site sees, so the visitor can compare the two.',
+  },
+  {
+    id: 'browser-nym-control',
+    kind: 'nym-control',
+    route: 'clearnet',
+    destination: 'https://validator.nymtech.net, wss://<entry-gateway>',
+    chain: null,
+    summary: "Browser mode: the visitor's Nym client fetches topology and connects to its entry gateway.",
+    reason:
+      'Same as nym-topology-bootstrap and nym-entry-gateway, from the browser. The page CSP allows only these besides this site; the worker shim refuses any other HTTPS.',
+  },
+  {
+    id: 'browser-client-ip',
+    kind: 'website',
+    route: 'clearnet',
+    destination: 'dashboard origin (self-hosted)',
+    chain: null,
+    summary: 'Browser mode, on request: this site tells the visitor which IP address it sees for them.',
+    reason: 'The visitor already sends this IP to the site when loading the page; it is returned to them only and not stored.',
+  },
+  {
     id: 'dashboard-static-assets',
     kind: 'website',
     route: 'clearnet',

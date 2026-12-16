@@ -23,6 +23,8 @@ import { getTunnelState } from '@nymproject/mix-fetch';
 import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
 import { requestPath } from './core/url.js';
+import { validateAmount } from './bnb/inputs.js';
+import { dashboardCsp } from './browser/policy.js';
 
 const ROOT = process.cwd();
 const WEB_DIR = resolve(ROOT, 'web');
@@ -34,7 +36,6 @@ const PORT = Number(process.env.PORT ?? 8799);
 const HOST = process.env.HOST ?? '127.0.0.1';
 // Testnet funds are finite (a few dozen transfers), so writes are spaced globally.
 const TRANSFER_COOLDOWN_MS = Number(process.env.NYMLANE_TRANSFER_COOLDOWN_MS ?? 10 * 60_000);
-const MAX_QUOTE_BNB = 100_000;
 const RESTART_DELAY_MS = 30_000;
 // Measured on 2026-12-16: an idle tunnel stalls within 2-3 minutes (exit gateway goes silent),
 // while one small request every 30 s kept it healthy for 6.5+ minutes. So the server keeps it
@@ -238,17 +239,6 @@ async function readBody(req: http.IncomingMessage, limit = 4096): Promise<string
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function validateAmount(value: unknown): string {
-  if (typeof value !== 'string' || !/^\d+(\.\d{1,18})?$/.test(value.trim())) {
-    throw new Error('Enter a BNB amount like 1 or 0.5.');
-  }
-  const n = Number(value);
-  if (!(n > 0) || n > MAX_QUOTE_BNB) {
-    throw new Error(`Enter an amount above 0 and up to ${MAX_QUOTE_BNB.toLocaleString('en-US')} BNB.`);
-  }
-  return value.trim();
-}
-
 async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   let input: { flow?: string; address?: string; amount?: string };
   try {
@@ -379,16 +369,30 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   }
 }
 
-async function serveFile(res: http.ServerResponse, path: string, cache: string): Promise<boolean> {
+async function serveFile(
+  res: http.ServerResponse,
+  path: string,
+  cache: string,
+  acceptEncoding = '',
+): Promise<boolean> {
   try {
     const info = await stat(path);
     if (!info.isFile()) return false;
-    const body = await readFile(path);
-    res.writeHead(200, {
+    // The browser bundle carries the Nym client WASM (~18 MB); its Brotli copy is ~4 MB.
+    const brotli = /\bbr\b/.test(acceptEncoding) && existsSync(`${path}.br`);
+    const body = await readFile(brotli ? `${path}.br` : path);
+    const headers: http.OutgoingHttpHeaders = {
       'content-type': MIME[extname(path)] ?? 'application/octet-stream',
       'cache-control': cache,
       'x-content-type-options': 'nosniff',
-    });
+      vary: 'Accept-Encoding',
+    };
+    if (brotli) headers['content-encoding'] = 'br';
+    if (extname(path) === '.html') {
+      headers['content-security-policy'] = dashboardCsp();
+      headers['referrer-policy'] = 'no-referrer';
+    }
+    res.writeHead(200, headers);
     res.end(body);
     return true;
   } catch {
@@ -409,6 +413,15 @@ const server = http.createServer((req, res) => {
       sendJson(res, 200, statusPayload());
       return;
     }
+    if (path === '/api/client-ip' && req.method === 'GET') {
+      // The port is bound to localhost and reached only through the Cloudflare tunnel,
+      // so its header carries the visitor's address. Returned to them, never stored.
+      const header = req.headers['cf-connecting-ip'];
+      const ip = (typeof header === 'string' && header) || req.socket.remoteAddress || null;
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ ip }));
+      return;
+    }
     if (path === '/api/run' && req.method === 'POST') {
       await handleRun(req, res);
       return;
@@ -423,8 +436,13 @@ const server = http.createServer((req, res) => {
     const rel = path === '/' ? 'index.html' : decodeURIComponent(path.slice(1));
     const target = normalize(join(WEB_DIR, rel));
     if (target.startsWith(WEB_DIR + '/') || target === WEB_DIR) {
-      const cache = rel.startsWith('fonts/') ? 'public, max-age=31536000, immutable' : 'no-cache';
-      if (await serveFile(res, target, cache)) return;
+      const cache = rel.startsWith('fonts/')
+        ? 'public, max-age=31536000, immutable'
+        : rel.startsWith('browser/')
+          ? 'public, max-age=600'
+          : 'no-cache';
+      if (!target.endsWith('.br') && (await serveFile(res, target, cache, String(req.headers['accept-encoding'] ?? ''))))
+        return;
     }
     sendJson(res, 404, { error: 'Not found' });
   })().catch((error) => {

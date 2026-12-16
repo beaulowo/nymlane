@@ -1,11 +1,11 @@
 # Nymlane Routing Report
 
-> Generated 2026-12-15T16:43:39.427Z from `benchmark-1797349610791.json` (evidence collected 2026-12-15T15:45:44.031Z → 2026-12-15T15:46:50.789Z).
+> Generated 2026-12-16T06:12:39.923Z from `benchmark-1797349610791.json` (evidence collected 2026-12-15T15:45:44.031Z → 2026-12-15T15:46:50.789Z).
 > Environment: Node.js 26.13.1 on darwin/arm64, 5 run(s) per flow per route.
 
 ## Status: **PASS**
 
-`allThreeFlowsMeasured` ✓ · `sourceIpsDiffer` ✓ · `bypassSelfTestPassed` ✓ · `noViolations` ✓ · `noAppPhaseNativeConnections` ✓ · `allAppEgressMixnet` ✓ · `allDirectEgressClearnet` ✓
+`allThreeFlowsMeasured` ✓ · `sourceIpsDiffer` ✓ · `bypassSelfTestPassed` ✓ · `noViolations` ✓ · `noAppPhaseNativeConnections` ✓ · `allAppEgressMixnet` ✓ · `allDirectEgressClearnet` ✓ · `browserMode` ✓
 
 ## Summary
 
@@ -39,6 +39,11 @@ Every destination the runtime contacts, marked **mixnet** or **clearnet**, with 
 | `report-echo-direct` | benchmark | clearnet | `https://api.ipify.org` | Direct half of the source-IP comparison; benchmark-only, never used by a user flow. |
 | `report-direct-baseline` | benchmark | clearnet | `same RPC hosts as user flows` | Required to compute latency with and without the mixnet. Runs only in the report harness baseline phase; unavailable to the shielded runtime. |
 | `dashboard-tunnel-health` | website | mixnet | `https://bsc-dataseed.bnbchain.org` | Hosted dashboard only: an eth_blockNumber probe through the mixnet every 30 seconds while idle keeps the tunnel warm and replaces it if it stalls. |
+| `browser-user-flows` | website | mixnet | `https://bsc-dataseed.bnbchain.org` | Browser mode: balance-sync and agent-quote run in the visitor's browser through a Nym client in a Web Worker, so the RPC provider sees a Nym exit instead of the visitor. |
+| `browser-tunnel-keepalive` | website | mixnet | `https://bsc-dataseed.bnbchain.org` | Browser mode: an eth_chainId request through the mixnet every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs. |
+| `browser-exit-ip-echo` | website | mixnet | `https://api.ipify.org` | Browser mode, on request: source-IP echo through the mixnet, shown next to the address this site sees, so the visitor can compare the two. |
+| `browser-nym-control` | nym-control | clearnet | `https://validator.nymtech.net, wss://<entry-gateway>` | Same as nym-topology-bootstrap and nym-entry-gateway, from the browser. The page CSP allows only these besides this site; the worker shim refuses any other HTTPS. |
+| `browser-client-ip` | website | clearnet | `dashboard origin (self-hosted)` | The visitor already sends this IP to the site when loading the page; it is returned to them only and not stored. |
 | `dashboard-static-assets` | website | clearnet | `dashboard origin (self-hosted)` | The browser must load the app itself. No wallet address, RPC payload, or API credential is in these requests. |
 
 ### Observed in this run
@@ -143,6 +148,71 @@ Tunnel setup is measured once per process and excluded from flow timings: **20,7
 - **Value:** 0.00005 tBNB
 - **Fee:** 0.0000021 tBNB (21000 gas @ 0.1 gwei)
 
+## 5. Browser mode
+
+The same `balance-sync` and `agent-quote` flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected 2026-12-16T06:11:15.586Z → 2026-12-16T06:12:26.803Z in headless HeadlessChrome/159.0.0.0 by `scripts/browser-evidence.ts` from `browser-2026-12-16T06-11-15-586Z.json`.
+
+`setup` ✓ · `flowsSucceeded` ✓ · `exitIpDiffers` ✓ · `probesBlocked` ✓ · `noDirectRpcOnWire` ✓
+
+### What the browser actually connected to
+
+Recorded by Chrome DevTools Protocol from outside the page, so it covers the page and the mixnet worker and does not rely on Nymlane's own accounting.
+
+| Kind | Host | Outcome | Count |
+| --- | --- | --- | ---: |
+| http | `static.cloudflareinsights.com` | failed: csp | 1 |
+| http | `nymlane.0x39.tech` | status 200 | 13 |
+| http | `(blob: worker script)` | status 200 | 1 |
+| http | `validator.nymtech.net` | status 200 | 7 |
+| websocket | `silentrelay11.testnet25.capetown:9001` | opened | 2 |
+| http | `bsc-dataseed.bnbchain.org` | failed: csp | 2 |
+
+- `failed: csp` means Chrome refused the connection before it left the browser. Rows for BNB hosts are the bypass probes below, not flow traffic.
+- `static.cloudflareinsights.com` is a Web Analytics script the CDN injects into the hosted page. The CSP refuses it too, so it never loads.
+
+### Source IP
+
+| Seen by | Masked for publication |
+| --- | --- |
+| This dashboard (visitor address) | `203.0.113.0/24` |
+| `api.ipify.org` through the browser's mixnet client | `198.51.100.0/24` |
+
+**Addresses differ: yes**
+
+### Bypass probes
+
+Each browser egress API is tried against a BNB RPC host twice: through the guarded API, then through the untouched native API, so the browser's Content-Security-Policy is tested without the guard.
+
+| API | Target | Guard | Browser CSP | Result |
+| --- | --- | --- | --- | --- |
+| `fetch` | `bsc-dataseed.bnbchain.org` | refused | refused | PASS |
+| `XMLHttpRequest` | `bsc-dataseed.bnbchain.org` | refused | refused | PASS |
+| `WebSocket` | `bsc-rpc.publicnode.com` | refused | refused | PASS |
+| `EventSource` | `bsc-dataseed.bnbchain.org` | refused | refused | PASS |
+| `sendBeacon` | `bsc-dataseed.bnbchain.org` | refused | refused | PASS |
+
+### Latency
+
+Tunnel setup in the browser: **31,133 ms** (WASM load, topology, gateway registration, exit selection). Not included below.
+
+| Flow | Runs | Mixnet time per run | Median |
+| --- | ---: | --- | ---: |
+| `balance-sync` | 3 | 5,573 ms, 571 ms, 1,014 ms | 1,014 ms |
+| `agent-quote` | 3 | 1,451 ms, 1,413 ms, 1,717 ms | 1,451 ms |
+
+### Enforcement layers in the browser
+
+1. **Content-Security-Policy header** (`src/browser/policy.ts`): `connect-src` allows this site, `https://validator.nymtech.net` and `wss:` only. The mixnet worker is a `blob:` worker and inherits it, so neither page nor worker can open HTTPS to any BNB host.
+2. **Page lockdown:** once the worker exists, the page adds a second policy, `connect-src 'self'`. Policies intersect, so the page loses `wss:` and the Nym API; the worker keeps what it needs.
+3. **Page guard** (`src/browser/page-guard.ts`): cross-origin `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` throw before the browser is asked.
+4. **Worker shim** (`src/browser/worker-shim.ts`): prepended to the Nym worker before its code runs; records every connection it opens and refuses HTTP(S) outside the Nym API.
+
+### Limits of browser mode
+
+- `wss:` stays open for the worker because entry gateways are ordinary Nym nodes on arbitrary hosts. A BNB WebSocket RPC from the worker would pass the CSP; the worker shim records it, and Nymlane's flows never open one.
+- This site sees the visitor's IP when it serves the page, and the entry gateway sees it when the tunnel connects. Neither sees the RPC payloads; the RPC provider sees the Nym exit's address.
+- Extensions and the browser itself (DNS prefetch, safe browsing, sync) are outside any page's control.
+
 ## Reproduction
 
 ```bash
@@ -152,6 +222,9 @@ npm run verify
 npm run benchmark -- --runs 5
 npm run report -- --evidence evidence/benchmark-1797349610791.json
 npm run cli -- flows
+# browser mode: build the bundle, serve, then drive headless Chrome
+npm run build:browser && npm run serve   # another terminal
+npm run browser-evidence -- --url http://127.0.0.1:8799/
 ```
 
 Raw evidence for this report: `evidence/benchmark-1797349610791.json` (local, gitignored; contains the unmasked echo IPs). This report and `routing-report.json` are generated from it.
@@ -160,5 +233,5 @@ Raw evidence for this report: `evidence/benchmark-1797349610791.json` (local, gi
 
 - On-chain address privacy is out of scope for this track; Nymlane protects network-layer linkage between the user's IP and BNB Chain RPC traffic.
 - User flows are read-only on BSC mainnet. The only write flow is on BSC testnet (chain 97) with a disposable key and no mainnet funds.
-- A hosted dashboard adds one clearnet leg by nature: the browser fetches the dashboard and calls its own API from the app origin (listed in Part 1). The sensitive leg — the Node runtime's RPC traffic — goes through the mixnet.
+- A hosted dashboard adds one clearnet leg by nature: the browser fetches the dashboard and calls its own API from the app origin (listed in Part 1). In server mode the sensitive leg, the Node runtime's RPC traffic, goes through the mixnet. In browser mode (Part 5) the visitor's own RPC traffic goes through a mixnet client in their browser.
 

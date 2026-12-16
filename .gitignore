@@ -11,3 +11,4 @@ web/.next/
 web/.vercel/
 .playwright-mcp/
 .nymlane-state.json
+web/browser/

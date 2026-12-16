@@ -1,7 +1,3 @@
-// Nymlane dashboard. Works in two modes:
-//  - live: served by src/server.ts, /api/status and /api/run are available
-//  - recorded: static hosting only, the page shows the published routing report
-
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat('en-US');
 const FLOW_ORDER = ['balance-sync', 'agent-quote', 'testnet-transfer'];
@@ -13,7 +9,8 @@ const KIND_LABEL = {
 };
 
 let report = null;
-let live = false;
+let statusTimer;
+let statusRequest;
 let lastStatus = null;
 
 function el(tag, attrs = {}, ...children) {
@@ -157,11 +154,9 @@ function renderLatency() {
         el('span', { text: addedMs == null ? '—' : `${addedMs > 0 ? '+' : ''}${ms(addedMs)}` })),
       ['direct', 'mixnet'].map((path) => {
         const value = f[path].median;
-        const fill = el('div', { class: `lat-fill ${path}` });
-        fill.style.width = `${(value / max) * 100}%`;
         return el('div', { class: 'lat-bar' },
           el('span', { text: path === 'direct' ? 'Direct' : 'Mixnet' }),
-          el('div', { class: 'lat-track' }, fill),
+          el('progress', { class: `lat-track ${path}`, max, value: value ?? 0, 'aria-hidden': 'true' }),
           el('span', { class: 'lat-val', text: ms(value) }));
       }),
       el('span', { class: 'lat-range', text: `Mixnet range ${range}` }));
@@ -257,41 +252,46 @@ function setHeader(state, text) {
 function renderLiveStatus(s) {
   const source = $('status-source');
   if (s.state === 'ready') {
-    setHeader('ready', 'Mixnet ready');
+    setHeader('ready', 'Server ready');
     source.textContent = `Since startup: ${count(s.runsServed, 'successful run')}, ${count(s.blockedAttempts, 'blocked attempt')}, ${count(s.appConnections, 'new TCP connection')}, ${s.appConnectionsOutsideTunnel} outside the tunnel.`;
     source.classList.toggle('failed', s.appConnectionsOutsideTunnel > 0);
   } else if (s.state === 'starting') {
-    setHeader('starting', 'Tunnel starting');
+    setHeader('starting', 'Server starting');
     source.textContent = 'Waiting for the first response through Nym…';
   } else {
-    setHeader('failed', 'Tunnel unavailable');
-    source.textContent = 'Live runs will resume when the tunnel reconnects.';
+    setHeader('failed', 'Server unavailable');
+    source.textContent = 'Server runs will resume when the tunnel reconnects.';
   }
   updateRunAvailability();
 }
 
+// Only server runs need status checks.
+function stopPolling() {
+  clearTimeout(statusTimer);
+  statusRequest?.abort();
+}
+
 async function pollStatus() {
+  stopPolling();
+  statusRequest = new AbortController();
+  const { signal } = statusRequest;
   try {
-    const res = await fetch('./api/status', { cache: 'no-store' });
+    const res = await fetch('./api/status', { cache: 'no-store', signal });
     if (!res.ok || !res.headers.get('content-type')?.includes('json')) throw new Error('no api');
-    lastStatus = await res.json();
-    live = true;
-    renderLiveStatus(lastStatus);
-    setTimeout(pollStatus, lastStatus.state === 'ready' ? 20_000 : 4_000);
+    const status = await res.json();
+    if (signal.aborted) return;
+    const transferChanged = lastStatus?.transfer.configured !== status.transfer.configured;
+    lastStatus = status;
+    renderLiveStatus(status);
+    if (transferChanged && board.dataset.state === 'idle' && selectedFlow() === 'testnet-transfer') renderPreview();
+    statusTimer = setTimeout(pollStatus, status.state === 'ready' ? 20_000 : 4_000);
   } catch {
-    if (live) {
-      lastStatus = null;
-      $('status-source').textContent = 'Checking the connection to the server…';
-      updateRunAvailability();
-      setHeader('failed', 'Server unreachable');
-      setTimeout(pollStatus, 10_000);
-      return;
-    }
-    setHeader('recorded', 'Recorded only');
-    $('header-status').href = '#report';
-    $('dispatch').hidden = true;
-    for (const link of document.querySelectorAll('a[href="#dispatch"]')) link.hidden = true;
-    document.querySelector('.hero-actions a[href="#report"]').className = 'btn btn-primary';
+    if (signal.aborted) return;
+    lastStatus = null;
+    setHeader('failed', 'Server unreachable');
+    $('status-source').textContent = 'Can’t reach the server. Retrying in 10 seconds…';
+    updateRunAvailability();
+    statusTimer = setTimeout(pollStatus, 10_000);
   }
 }
 
@@ -301,19 +301,32 @@ const form = $('run-form');
 const runButton = $('run-button');
 const board = $('board');
 const boardLog = $('board-log');
+const probeButton = $('probe-button');
+const compareButton = $('compare-button');
+let preferredMode = 'browser';
+let browserClient;
+let browserReady = false;
 let running = false;
 let runStart = 0;
+
+function inBrowser() {
+  return form.elements.mode.value === 'browser';
+}
 
 function selectedFlow() {
   return form.querySelector('input[name="flow"]:checked').value;
 }
 
 function renderPreview() {
-  if (!report || running) return;
-  const flow = report.registry.find((r) => r.id === selectedFlow());
-  if (!flow) return;
+  const flow = report?.registry.find((r) => r.id === selectedFlow());
   setBoard('idle', 'Idle');
   $('board-result').hidden = true;
+  if (!flow) {
+    $('board-title').textContent = 'Mixnet log';
+    boardLog.replaceChildren();
+    $('board-foot').hidden = true;
+    return;
+  }
   $('board-title').textContent = 'RPC preview';
   boardLog.replaceChildren(
     el('p', { class: 'preview-target', text: flow.chain }),
@@ -325,12 +338,32 @@ function renderPreview() {
       report.flows.some((f) => f.id === flow.id && f.latestResult)) {
     foot.replaceChildren('Live transfers are off. ', el('a', { href: '#outputs-title', text: 'View the recorded receipt' }));
   } else {
-    foot.textContent = 'Run this flow to see live requests and the routing check.';
+    foot.hidden = true;
   }
 }
 
 function syncFields() {
   const flow = selectedFlow();
+  const transfer = flow === 'testnet-transfer';
+  form.elements.mode.value = transfer ? 'server' : preferredMode;
+  form.querySelector('[value="browser"]').disabled = transfer;
+  $('browser-hint').textContent = transfer ? 'Unavailable' : 'Recommended';
+  $('server-hint').textContent = transfer ? 'Required' : 'Faster startup';
+  $('probe').hidden = !inBrowser();
+  if (!inBrowser()) $('ip-results').replaceChildren();
+  $('status-source').hidden = inBrowser();
+  $('run-scope').textContent = inBrowser()
+    ? 'Nym hides your IP from BNB RPC, which sees a Nym exit IP. The entry gateway sees your IP but can’t see the destination. Nymlane sees your IP when you load the page or compare IPs.'
+    : 'Nymlane sees your IP and inputs. BNB RPC sees a Nym exit IP. The entry gateway sees the server’s IP.';
+  if (inBrowser()) {
+    stopPolling();
+    lastStatus = null;
+    setHeader(browserReady ? 'ready' : 'recorded', browserReady ? 'Browser connected' : 'Browser mode');
+  } else if (!lastStatus) {
+    setHeader('loading', 'Checking server…');
+    $('status-source').textContent = 'Checking the server tunnel…';
+    pollStatus();
+  }
   for (const field of form.querySelectorAll('.field[data-flow]')) field.hidden = field.dataset.flow !== flow;
   showError(null);
   updateRunAvailability();
@@ -338,11 +371,14 @@ function syncFields() {
 }
 
 function updateRunAvailability() {
-  if (!live || running) return;
+  if (running) return;
+  $('run-note').textContent = inBrowser() && !browserReady
+    ? 'The first download is about 4 MB. Connecting to Nym usually takes about 15 seconds.'
+    : 'If the tunnel fails, the request stops. No direct retry.';
   const s = lastStatus;
   const flow = selectedFlow();
   let reason = null;
-  if (s?.state !== 'ready') reason = 'Waiting for the tunnel…';
+  if (!inBrowser() && s?.state !== 'ready') reason = 'Waiting for the server tunnel…';
   else if (flow === 'testnet-transfer' && !s.transfer.configured) reason = 'Live transfers unavailable';
   else if (flow === 'testnet-transfer' && s.transfer.availableAt && new Date(s.transfer.availableAt) > new Date()) {
     const mins = Math.ceil((new Date(s.transfer.availableAt) - Date.now()) / 60_000);
@@ -354,7 +390,10 @@ function updateRunAvailability() {
 
 function showError(message, fieldId) {
   const box = $('run-error');
-  for (const input of form.querySelectorAll('input[aria-invalid]')) input.removeAttribute('aria-invalid');
+  for (const input of form.querySelectorAll('input[aria-invalid]')) {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  }
   if (!message) { box.hidden = true; box.textContent = ''; return; }
   box.hidden = false;
   box.textContent = message;
@@ -385,9 +424,18 @@ function setBoard(state, text) {
   $('board-state').textContent = text;
 }
 
+function offerReload(container, message) {
+  if (!inBrowser() || !message.includes('Reload the page')) return;
+  browserReady = false;
+  setHeader('failed', 'Reload needed');
+  const button = el('button', { type: 'button', class: 'btn reload-button', text: 'Reload page' });
+  button.addEventListener('click', () => location.reload());
+  container.append(button);
+}
+
 function handleEvent(event) {
   if (event.type === 'accepted') {
-    logLine('step', 'start', `${event.flow} accepted`);
+    logLine('step', 'start', `${event.flow ?? selectedFlow()} accepted`);
   } else if (event.type === 'progress') {
     const p = event.event;
     if (p.status === 'started') return; // the matching egress/done line carries the information
@@ -416,6 +464,130 @@ function handleEvent(event) {
     foot.textContent = s
       ? `${count(s.requests, 'mixnet request')} in ${ms(s.totalMs)}. ${count(s.newBlockedAttempts, 'blocked attempt')}, ${count(s.newViolations, 'out-of-tunnel violation')}.`
       : 'No final routing check received.';
+    if (event.type === 'error') offerReload(foot, event.message);
+  }
+}
+
+async function runServerFlow(body) {
+  const res = await fetch('./api/run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error ?? `The server answered HTTP ${res.status}.`);
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line) handleEvent(JSON.parse(line));
+    }
+  }
+  if (buffer.trim()) handleEvent(JSON.parse(buffer));
+}
+
+function setBusy(busy) {
+  running = busy;
+  for (const fieldset of form.querySelectorAll('fieldset')) fieldset.disabled = busy;
+  $('run-address').readOnly = busy;
+  $('run-amount').readOnly = busy;
+  probeButton.disabled = busy;
+  compareButton.disabled = busy;
+  runButton.disabled = busy;
+  if (!busy) updateRunAvailability();
+}
+
+async function getBrowserClient(progress) {
+  if (!browserClient) {
+    progress('Downloading the mixnet client (about 4 MB)…');
+    try {
+      browserClient = await import('./browser/nymlane-browser.js');
+    } catch {
+      throw new Error('Couldn’t load the browser mixnet client. Reload the page to retry or select the Nymlane server.');
+    }
+  }
+  if (!browserReady) {
+    setHeader('starting', 'Connecting…');
+    progress('Connecting to a Nym gateway (about 15 seconds)…');
+    try {
+      const { setupMs } = await browserClient.startBrowserRuntime();
+      browserReady = true;
+      setHeader('ready', 'Browser connected');
+      progress(`Connected to Nym in ${seconds(setupMs)}.`);
+    } catch (error) {
+      console.error('[nymlane] mixnet setup failed', error);
+      throw new Error('Couldn’t connect to a Nym gateway. Reload the page to retry.');
+    }
+  }
+  return browserClient;
+}
+
+function showDirectHosts() {
+  const foot = $('board-foot');
+  try {
+    const { directHosts } = browserClient.getBrowserEvidence();
+    foot.append(el('p', { class: 'direct-hosts' }, 'Direct connections from this page',
+      el('span', { text: directHosts.join(', ') || 'None recorded' })));
+  } catch {
+    foot.append(el('p', { text: 'Direct connection evidence unavailable.' }));
+  }
+}
+
+function probeTable(probes) {
+  const layers = probes.every((p) => typeof p.guard === 'boolean' && typeof p.csp === 'boolean');
+  const headings = layers ? ['API', 'App guard', 'Browser policy'] : ['API', 'Result'];
+  const cell = (blocked) => el('td', {}, verdict(blocked, blocked ? 'Blocked' : 'Allowed'));
+  return el('table', { class: 'probe-list', 'aria-label': 'Direct access to BNB RPC' },
+    el('thead', {}, el('tr', {}, headings.map((text) => el('th', { scope: 'col', text })))),
+    el('tbody', {}, probes.map((p) => el('tr', {},
+      el('th', { scope: 'row', text: p.api }),
+      layers ? [cell(p.guard), cell(p.csp)] : cell(p.blocked)))));
+}
+
+function ipComparison({ siteSees, mixnetExit }) {
+  const different = siteSees !== mixnetExit;
+  const status = siteSees && mixnetExit
+    ? verdict(different, different ? 'IPs differ' : 'IPs match')
+    : verdict(false, 'Comparison unavailable. Try again.');
+  return el('div', { class: 'ip-check' },
+    dl([
+      ['This site sees', siteSees ?? 'Unavailable', true],
+      ['BNB RPC would see', mixnetExit ?? 'Unavailable', true],
+    ], 'result-grid'),
+    status);
+}
+
+async function runCheck(event) {
+  if (running || !inBrowser()) return;
+  const compare = event.currentTarget === compareButton;
+  const results = $(compare ? 'ip-results' : 'probe-results');
+  setBusy(true);
+  try {
+    const client = await getBrowserClient((message) => { results.textContent = message; });
+    if (compare) {
+      results.textContent = 'Checking the exit IP through Nym…';
+      results.replaceChildren(ipComparison(await client.checkExitIp()));
+    } else {
+      results.textContent = 'Testing direct requests…';
+      const probes = await client.runBypassProbes();
+      if (!probes.length) throw new Error('No results received.');
+      results.replaceChildren(probeTable(probes));
+    }
+  } catch (error) {
+    const message = error.message ?? String(error);
+    const title = compare ? 'IP comparison failed.' : 'Bypass test failed.';
+    results.replaceChildren(verdict(false, `${title} ${message}`));
+    offerReload(results, message);
+  } finally {
+    setBusy(false);
   }
 }
 
@@ -423,22 +595,21 @@ async function run(event) {
   event.preventDefault();
   if (running || runButton.disabled) return;
   const flow = selectedFlow();
-  const body = { flow };
+  const input = {};
   if (flow === 'balance-sync') {
     const address = $('run-address').value.trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return showError('Enter a 0x address with 40 hex characters.', 'run-address');
-    body.address = address;
+    input.address = address;
   } else if (flow === 'agent-quote') {
     const amount = $('run-amount').value.trim();
     const n = Number(amount);
     if (!/^\d+(\.\d{1,18})?$/.test(amount) || !(n > 0) || n > 100_000) return showError('Enter an amount above 0 and up to 100,000 BNB.', 'run-amount');
-    body.amount = amount;
+    input.amount = amount;
   }
   showError(null);
 
-  running = true;
+  setBusy(true);
   runStart = performance.now();
-  runButton.disabled = true;
   runButton.textContent = 'Crossing the mixnet…';
   $('board-title').textContent = 'Mixnet log';
   boardLog.replaceChildren();
@@ -448,52 +619,38 @@ async function run(event) {
   if (matchMedia('(max-width: 62rem)').matches) board.scrollIntoView({ block: 'start' });
 
   try {
-    const res = await fetch('./api/run', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error ?? `The server answered HTTP ${res.status}.`);
+    if (inBrowser()) {
+      const client = await getBrowserClient((message) => {
+        runButton.textContent = message;
+        logLine('step', 'setup', message);
+      });
+      runButton.textContent = 'Crossing the mixnet…';
+      await client.runBrowserFlow(flow, input, handleEvent);
+    } else {
+      await runServerFlow({ flow, ...input });
     }
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      let nl;
-      while ((nl = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, nl).trim();
-        buffer = buffer.slice(nl + 1);
-        if (line) handleEvent(JSON.parse(line));
-      }
-    }
-    if (board.dataset.state === 'running') handleEvent({ type: 'error', message: 'The connection closed before the run finished.' });
+    if (board.dataset.state === 'running') handleEvent({ type: 'error', message: 'The run ended without a result.' });
   } catch (error) {
-    if (board.dataset.state === 'running') handleEvent({ type: 'error', message: error.message });
+    if (board.dataset.state === 'running') handleEvent({ type: 'error', message: error.message ?? String(error) });
   } finally {
-    running = false;
-    // Refresh counters and the transfer cooldown right after a run.
-    pollStatusOnce();
+    if (inBrowser()) {
+      if (browserReady) showDirectHosts();
+    } else {
+      // Refresh counters and the transfer cooldown before allowing another run.
+      lastStatus = null;
+      pollStatus();
+    }
+    setBusy(false);
   }
 }
 
-async function pollStatusOnce() {
-  try {
-    const res = await fetch('./api/status', { cache: 'no-store' });
-    lastStatus = await res.json();
-    renderLiveStatus(lastStatus);
-  } catch {
-    updateRunAvailability();
-  }
-}
-
-form.addEventListener('change', (e) => { if (e.target.name === 'flow') syncFields(); });
+form.addEventListener('change', (e) => {
+  if (e.target.name === 'mode') preferredMode = e.target.value;
+  if (e.target.name === 'mode' || e.target.name === 'flow') syncFields();
+});
 form.addEventListener('input', (e) => { if (e.target.matches('[aria-invalid]')) showError(null); });
 form.addEventListener('submit', run);
+probeButton.addEventListener('click', runCheck);
+compareButton.addEventListener('click', runCheck);
 syncFields();
-
-pollStatus();
 loadReport();

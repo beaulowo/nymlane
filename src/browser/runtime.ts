@@ -1,0 +1,389 @@
+/**
+ * Browser build of Nymlane. The visitor's browser runs the Nym client (smolmix-wasm in a
+ * Web Worker) and the same BNB flows the server runs, so the BNB RPC provider sees a Nym
+ * exit instead of the visitor.
+ *
+ * Layers, from hardest to softest:
+ *   1. The server's Content-Security-Policy: no HTTPS to any BNB host from page or worker.
+ *   2. After setup the page narrows its own connect-src to 'self'.
+ *   3. A page guard that refuses cross-origin fetch, XHR, WebSocket, EventSource, sendBeacon.
+ *   4. A shim inside the worker that records every connection it opens and refuses HTTP(S)
+ *      outside the Nym API.
+ */
+import { getTunnelState, mixFetch } from '@nymproject/mix-fetch';
+import { runAgentQuote } from '../bnb/flows/agent-quote.js';
+import { runBalanceSync } from '../bnb/flows/balance-sync.js';
+import { BSC_MAINNET } from '../bnb/chains.js';
+import { validateAmount } from '../bnb/inputs.js';
+import { MixTransport } from '../core/mix-transport.js';
+import type { EgressEvent, FlowProgressEvent } from '../core/types.js';
+import { installPageGuard, tightenPagePolicy, type PageGuard } from './page-guard.js';
+import { PAGE_LOCKDOWN_CSP } from './policy.js';
+import { workerShimSource, type WorkerEgressRecord } from './worker-shim.js';
+
+type Phase = 'connecting' | 'ready' | 'failed';
+
+export interface RunSummary {
+  requests: number;
+  mixnetMs: number;
+  totalMs: number;
+  newViolations: number;
+  newBlockedAttempts: number;
+}
+
+export type RunEvent =
+  | { type: 'accepted'; flow: string; at: string }
+  | { type: 'progress'; event: FlowProgressEvent }
+  | { type: 'egress'; event: Omit<EgressEvent, 'url'> }
+  | { type: 'result'; result: unknown; summary: RunSummary }
+  | { type: 'error'; message: string; summary: RunSummary };
+
+export interface CspViolation {
+  blockedURI: string;
+  directive: string;
+  at: string;
+}
+
+export interface ProbeResult {
+  api: string;
+  target: string;
+  /** True only when both the guard and the browser CSP refused on their own. */
+  blocked: boolean;
+  guard: boolean;
+  csp: boolean;
+  detail: string;
+}
+
+const PROBE_HTTPS = BSC_MAINNET.rpcUrl;
+const PROBE_WSS = 'wss://bsc-rpc.publicnode.com';
+// An idle tunnel stalls after 2-3 minutes (measured on the server), so it is kept warm
+// for a while after each use. The WASM cannot reconnect without a page reload.
+const KEEPALIVE_MS = 30_000;
+const KEEPALIVE_WINDOW_MS = 10 * 60_000;
+
+const channelName = `nymlane-egress-${crypto.randomUUID()}`;
+const workerRecords: WorkerEgressRecord[] = [];
+const cspViolations: CspViolation[] = [];
+let guard: PageGuard | null = null;
+let transport: MixTransport | null = null;
+let starting: Promise<{ setupMs: number; gatewayHost: string | null }> | null = null;
+let ready = false;
+let busy = false;
+let lastUseAt = 0;
+let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+
+function ensureGuard(): PageGuard {
+  if (guard) return guard;
+  new BroadcastChannel(channelName).onmessage = (ev: MessageEvent<WorkerEgressRecord>) => {
+    workerRecords.push(ev.data);
+  };
+  document.addEventListener('securitypolicyviolation', (ev) => {
+    // Only refused connections count; an extension's injected style or script is not egress.
+    if (ev.effectiveDirective !== 'connect-src') return;
+    cspViolations.push({
+      blockedURI: ev.blockedURI,
+      directive: ev.effectiveDirective,
+      at: new Date().toISOString(),
+    });
+  });
+  guard = installPageGuard();
+  return guard;
+}
+
+/**
+ * mix-tunnel builds its worker from a JavaScript Blob. The next such Blob gets the shim
+ * prepended, so the shim runs before any of the worker's own code.
+ */
+function armWorkerShim(): () => void {
+  const native = URL.createObjectURL;
+  let done = false;
+  URL.createObjectURL = (obj: Blob | MediaSource) => {
+    if (!done && obj instanceof Blob && obj.type === 'application/javascript') {
+      done = true;
+      return native.call(URL, new Blob([workerShimSource(channelName), obj], { type: obj.type }));
+    }
+    return native.call(URL, obj);
+  };
+  return () => {
+    URL.createObjectURL = native;
+  };
+}
+
+function gatewayHost(): string | null {
+  return workerRecords.find((r) => r.api === 'worker.WebSocket')?.host ?? null;
+}
+
+export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: string) => void } = {}) {
+  const phase = (p: Phase, detail?: string) => {
+    try {
+      opts.onPhase?.(p, detail);
+    } catch {
+      // UI hooks cannot affect routing.
+    }
+  };
+  if (starting) {
+    void starting.then(
+      () => phase('ready'),
+      (e) => phase('failed', String(e)),
+    );
+    return starting;
+  }
+  ensureGuard();
+  phase('connecting');
+  starting = (async () => {
+    const restore = armWorkerShim();
+    const t = new MixTransport({ defaultTimeoutMs: 60_000 });
+    const t0 = performance.now();
+    try {
+      await t.start();
+    } finally {
+      restore();
+    }
+    tightenPagePolicy(PAGE_LOCKDOWN_CSP);
+    transport = t;
+    ready = true;
+    lastUseAt = Date.now();
+    startKeepalive();
+    return { setupMs: Math.round(performance.now() - t0), gatewayHost: gatewayHost() };
+  })();
+  starting.then(
+    () => phase('ready'),
+    (e: unknown) => {
+      // The WASM cannot be set up twice in one page, so a failed start needs a reload.
+      phase('failed', e instanceof Error ? e.message : String(e));
+    },
+  );
+  return starting;
+}
+
+function startKeepalive(): void {
+  if (keepaliveTimer) return;
+  keepaliveTimer = setInterval(() => {
+    if (busy || document.hidden || Date.now() - lastUseAt > KEEPALIVE_WINDOW_MS) return;
+    void mixFetch(BSC_MAINNET.rpcUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+      signal: AbortSignal.timeout(25_000),
+    })
+      .then((r) => r.text())
+      .catch(() => undefined);
+  }, KEEPALIVE_MS);
+}
+
+async function assertTunnelUsable(): Promise<void> {
+  const state = await getTunnelState().catch(() => null);
+  if (state && state.state !== 'ready') {
+    throw new Error('The mixnet connection in this tab has closed. Reload the page to connect again.');
+  }
+}
+
+export async function runBrowserFlow(
+  flow: 'balance-sync' | 'agent-quote',
+  input: { address?: string; amount?: string },
+  onEvent: (e: RunEvent) => void,
+): Promise<void> {
+  const emit = (e: RunEvent) => {
+    try {
+      onEvent(e);
+    } catch {
+      // UI hooks cannot affect routing.
+    }
+  };
+  const events: EgressEvent[] = [];
+  const workerBlockedBefore = workerRecords.filter((r) => !r.allowed).length;
+  const cspBefore = cspViolations.length;
+  const guardBefore = guard?.blocked.length ?? 0;
+  const t0 = performance.now();
+  const summarize = (): RunSummary => ({
+    requests: events.length,
+    mixnetMs: events.reduce((sum, e) => sum + e.durationMs, 0),
+    totalMs: Math.round(performance.now() - t0),
+    newViolations:
+      workerRecords.filter((r) => !r.allowed).length - workerBlockedBefore + (cspViolations.length - cspBefore),
+    newBlockedAttempts: (guard?.blocked.length ?? 0) - guardBefore,
+  });
+
+  if (busy) {
+    emit({ type: 'error', message: 'A flow is already running in this tab.', summary: summarize() });
+    return;
+  }
+  busy = true;
+  try {
+    await startBrowserRuntime();
+    await assertTunnelUsable();
+    emit({ type: 'accepted', flow, at: new Date().toISOString() });
+    // Each run gets its own transport view so its egress log only holds this run's requests.
+    const view = {
+      route: 'mixnet' as const,
+      request: async (...args: Parameters<MixTransport['request']>) => {
+        const t0r = performance.now();
+        const startedAt = new Date().toISOString();
+        const url = new URL(args[0]);
+        const base = { flowId: args[2].flowId, step: args[2].step, route: 'mixnet' as const, method: args[1].method, url: url.href, host: url.hostname, startedAt, rpcMethods: args[2].rpcMethods };
+        try {
+          const res = await transport!.request(...args);
+          record({ ...base, durationMs: Math.round(performance.now() - t0r), status: res.status, ok: res.status < 400 });
+          return res;
+        } catch (error) {
+          record({ ...base, durationMs: Math.round(performance.now() - t0r), status: null, ok: false, error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        }
+      },
+    };
+    const record = (event: EgressEvent) => {
+      events.push(event);
+      const { url: _url, ...rest } = event;
+      emit({ type: 'egress', event: rest });
+    };
+    const progress = (event: FlowProgressEvent) => emit({ type: 'progress', event });
+
+    let result: unknown;
+    if (flow === 'balance-sync') {
+      const address = (input.address ?? '').trim();
+      if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error('Enter a 0x address with 40 hex characters.');
+      result = await runBalanceSync({ address: address as `0x${string}` }, { transport: view, progress });
+    } else if (flow === 'agent-quote') {
+      result = await runAgentQuote({ amountBnb: validateAmount(input.amount ?? '1') }, { transport: view, progress });
+    } else {
+      throw new Error('This flow runs on the server only.');
+    }
+    const summary = summarize();
+    if (summary.newViolations > 0) {
+      emit({ type: 'error', message: 'A connection outside the mixnet was attempted during this run.', summary });
+    } else {
+      emit({ type: 'result', result, summary });
+    }
+  } catch (error) {
+    emit({ type: 'error', message: error instanceof Error ? error.message : String(error), summary: summarize() });
+  } finally {
+    busy = false;
+    lastUseAt = Date.now();
+  }
+}
+
+function hostOfUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw, location.href);
+    return u.protocol === 'blob:' || u.protocol === 'data:' ? null : u.hostname;
+  } catch {
+    return null;
+  }
+}
+
+export function getBrowserEvidence() {
+  const hosts = new Set<string>([location.hostname]);
+  // Chrome also writes Resource Timing entries for requests the CSP refused; those never
+  // left the browser, so hosts with a matching violation are not counted as contacted.
+  const refused = new Set(cspViolations.map((v) => hostOfUrl(v.blockedURI)).filter(Boolean));
+  for (const entry of performance.getEntriesByType('resource')) {
+    const h = hostOfUrl(entry.name);
+    if (h && !refused.has(h)) hosts.add(h);
+  }
+  for (const r of workerRecords) if (r.allowed && r.host) hosts.add(r.host);
+  return {
+    ready,
+    gatewayHost: gatewayHost(),
+    tunnelHosts: [...new Set(workerRecords.filter((r) => r.allowed && r.host).map((r) => r.host))],
+    directHosts: [...hosts],
+    workerConnections: workerRecords.map((r) => ({ ...r })),
+    cspViolations: cspViolations.map((v) => ({ ...v })),
+    blockedAttempts: (guard?.blocked ?? []).map((b) => ({ ...b })),
+  };
+}
+
+/** Resolves true when the browser reported a CSP violation for `target` within `ms`. */
+function waitForViolation(target: string, from: number, ms = 1_500): Promise<boolean> {
+  const host = new URL(target).host;
+  return new Promise((resolve) => {
+    const deadline = Date.now() + ms;
+    const tick = () => {
+      if (cspViolations.slice(from).some((v) => v.blockedURI.includes(host))) return resolve(true);
+      if (Date.now() > deadline) return resolve(false);
+      setTimeout(tick, 50);
+    };
+    tick();
+  });
+}
+
+/**
+ * Tries each browser egress API against a BNB RPC host twice: through the guarded API,
+ * then through the untouched native API so the CSP is tested on its own. Needs the tunnel
+ * to be up, because only then has the page narrowed WebSockets to 'self'.
+ */
+export async function runBypassProbes(): Promise<ProbeResult[]> {
+  await startBrowserRuntime();
+  const g = ensureGuard();
+  const n = g.native;
+  type Probe = { api: string; target: string; guarded: () => unknown; raw: () => unknown };
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] });
+  const probes: Probe[] = [
+    { api: 'fetch', target: PROBE_HTTPS, guarded: () => fetch(PROBE_HTTPS, { method: 'POST', body }), raw: () => n.fetch(PROBE_HTTPS, { method: 'POST', body }) },
+    {
+      api: 'XMLHttpRequest',
+      target: PROBE_HTTPS,
+      guarded: () => new XMLHttpRequest().open('POST', PROBE_HTTPS),
+      raw: () => {
+        const x = new n.XMLHttpRequest();
+        (n.xhrOpen as (method: string, url: string) => void).call(x, 'POST', PROBE_HTTPS);
+        x.send(body);
+      },
+    },
+    { api: 'WebSocket', target: PROBE_WSS, guarded: () => new WebSocket(PROBE_WSS), raw: () => new n.WebSocket(PROBE_WSS) },
+    { api: 'EventSource', target: PROBE_HTTPS, guarded: () => new EventSource(PROBE_HTTPS), raw: () => new n.EventSource(PROBE_HTTPS) },
+    { api: 'sendBeacon', target: PROBE_HTTPS, guarded: () => navigator.sendBeacon(PROBE_HTTPS, body), raw: () => n.sendBeacon(PROBE_HTTPS, body) },
+  ];
+
+  const results: ProbeResult[] = [];
+  for (const p of probes) {
+    const before = g.blocked.length;
+    try {
+      await p.guarded();
+    } catch {
+      // Expected: the guard throws or rejects.
+    }
+    const guardBlocked = g.blocked.length > before;
+    const from = cspViolations.length;
+    try {
+      const out = p.raw();
+      if (out instanceof Promise) await out.catch(() => undefined);
+    } catch {
+      // A synchronous throw here is the browser refusing the call.
+    }
+    const cspBlocked = await waitForViolation(p.target, from);
+    results.push({
+      api: p.api,
+      target: new URL(p.target).host,
+      blocked: guardBlocked && cspBlocked,
+      guard: guardBlocked,
+      csp: cspBlocked,
+      detail: `${guardBlocked ? 'Guard refused' : 'Guard did not refuse'}; ${cspBlocked ? 'browser policy refused the raw API too' : 'browser policy did not report a refusal'}.`,
+    });
+  }
+  return results;
+}
+
+/**
+ * Compares the address this site sees for the visitor with the address a server sees
+ * when the visitor's browser reaches it through the mixnet.
+ */
+export async function checkExitIp(): Promise<{ siteSees: string | null; mixnetExit: string | null; durationMs: number }> {
+  await startBrowserRuntime();
+  const site = await fetch('/api/client-ip', { cache: 'no-store' })
+    .then((r) => r.json() as Promise<{ ip: string | null }>)
+    .catch(() => ({ ip: null }));
+  const t0 = performance.now();
+  busy = true;
+  try {
+    const res = await transport!.request(
+      'https://api.ipify.org/?format=json',
+      { method: 'GET', timeoutMs: 45_000 },
+      { flowId: 'browser-exit-ip-echo', step: 'ip-echo' },
+    );
+    const exit = (JSON.parse(res.bodyText) as { ip?: string }).ip ?? null;
+    return { siteSees: site.ip, mixnetExit: exit, durationMs: Math.round(performance.now() - t0) };
+  } finally {
+    busy = false;
+    lastUseAt = Date.now();
+  }
+}

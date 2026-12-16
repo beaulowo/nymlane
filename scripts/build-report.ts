@@ -86,6 +86,8 @@ Usage: tsx scripts/build-report.ts [options]
 
 Options:
   --evidence <path>   Benchmark evidence JSON (default: newest evidence/benchmark-*.json)
+  --browser-evidence <path>
+                      Browser-mode evidence JSON (default: newest evidence/browser-*.json, optional)
   --out-dir <dir>     Output directory (default reports)
   --help              Show this help
 
@@ -210,7 +212,7 @@ function renderFlowOutput(flowId: string, result: Record<string, unknown> | null
   return ['```json', JSON.stringify(result, null, 2), '```'];
 }
 
-async function findEvidence(explicit: string | undefined): Promise<string> {
+async function findEvidence(explicit: string | undefined, prefix = 'benchmark'): Promise<string> {
   if (explicit) {
     const path = resolve(process.cwd(), explicit);
     if (!existsSync(path)) throw new Error(`Evidence file not found: ${path}`);
@@ -220,15 +222,159 @@ async function findEvidence(explicit: string | undefined): Promise<string> {
   if (!existsSync(dir)) {
     throw new Error('No evidence directory; run `npm run benchmark` first or pass --evidence <path>');
   }
-  const entries = (await readdir(dir)).filter((name) => /^benchmark-.*\.json$/.test(name));
+  const entries = (await readdir(dir)).filter((name) => name.startsWith(`${prefix}-`) && name.endsWith('.json'));
   if (entries.length === 0) {
-    throw new Error('No benchmark evidence files found; run `npm run benchmark` first');
+    throw new Error(`No ${prefix} evidence files found; run \`npm run ${prefix === 'browser' ? 'browser-evidence' : 'benchmark'}\` first`);
   }
   const withTimes = await Promise.all(
     entries.map(async (name) => ({ name, mtime: (await stat(resolve(dir, name))).mtimeMs })),
   );
   withTimes.sort((a, b) => b.mtime - a.mtime);
   return resolve(dir, withTimes[0]!.name);
+}
+
+
+interface BrowserFlowRun {
+  ok: boolean;
+  wallMs: number;
+  summary: { requests: number; mixnetMs: number; newViolations: number; newBlockedAttempts: number } | null;
+  error?: string;
+}
+
+interface BrowserEvidence {
+  startedAt: string;
+  finishedAt: string;
+  runsPerFlow: number;
+  browser: string;
+  checks: Record<string, boolean>;
+  wire: Array<{ kind: string; host: string; outcome: string }>;
+  setup: { setupMs: number; gatewayHost: string | null };
+  flows: Record<string, BrowserFlowRun[]>;
+  ip: { siteSees?: string | null; mixnetExit?: string | null; durationMs?: number; error?: string };
+  probes: Array<{ api: string; target: string; blocked: boolean; guard: boolean; csp: boolean }>;
+}
+
+function browserWire(b: BrowserEvidence) {
+  const counts = new Map<string, { kind: string; host: string; outcome: string; count: number }>();
+  for (const w of b.wire) {
+    // Loopback is the local dashboard; any other host is published as recorded.
+    const host = w.host === '' ? '(blob: worker script)' : w.host;
+    const key = `${w.kind}|${host}|${w.outcome}`;
+    const entry = counts.get(key) ?? { kind: w.kind, host, outcome: w.outcome, count: 0 };
+    entry.count += 1;
+    counts.set(key, entry);
+  }
+  return [...counts.values()];
+}
+
+function browserJson(b: BrowserEvidence, file: string) {
+  return {
+    evidenceFile: file,
+    collectedAt: { startedAt: b.startedAt, finishedAt: b.finishedAt },
+    browser: b.browser,
+    checks: b.checks,
+    setupMs: b.setup.setupMs,
+    flows: Object.fromEntries(
+      Object.entries(b.flows).map(([id, list]) => [id, list.map((r) => ({ ok: r.ok, wallMs: r.wallMs, mixnetMs: r.summary?.mixnetMs ?? null }))]),
+    ),
+    sourceIp: {
+      siteSees: b.ip.siteSees ? maskIp('direct') : null,
+      mixnetExit: b.ip.mixnetExit ? maskIp('mixnet') : null,
+      differ: Boolean(b.ip.siteSees && b.ip.mixnetExit && b.ip.siteSees !== b.ip.mixnetExit),
+    },
+    wire: browserWire(b),
+    probes: b.probes,
+  };
+}
+
+function renderBrowserSection(b: BrowserEvidence, file: string): string[] {
+  const out: string[] = [];
+  const j = browserJson(b, file);
+  out.push('## 5. Browser mode');
+  out.push('');
+  out.push(
+    `The same \`balance-sync\` and \`agent-quote\` flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected ${b.startedAt} → ${b.finishedAt} in headless ${b.browser.match(/(Headless)?Chrome\/[\d.]+/)?.[0] ?? 'Chrome'} by \`scripts/browser-evidence.ts\` from \`${file}\`.`,
+  );
+  out.push('');
+  out.push(Object.entries(b.checks).map(([name, pass]) => `\`${name}\` ${pass ? '✓' : '✗'}`).join(' · '));
+  out.push('');
+  out.push('### What the browser actually connected to');
+  out.push('');
+  out.push('Recorded by Chrome DevTools Protocol from outside the page, so it covers the page and the mixnet worker and does not rely on Nymlane\'s own accounting.');
+  out.push('');
+  out.push('| Kind | Host | Outcome | Count |');
+  out.push('| --- | --- | --- | ---: |');
+  for (const w of j.wire) out.push(`| ${w.kind} | \`${w.host}\` | ${w.outcome} | ${w.count} |`);
+  out.push('');
+  out.push(
+    '- `failed: csp` means Chrome refused the connection before it left the browser. Rows for BNB hosts are the bypass probes below, not flow traffic.',
+  );
+  if (j.wire.some((w) => w.host === 'static.cloudflareinsights.com')) {
+    out.push(
+      '- `static.cloudflareinsights.com` is a Web Analytics script the CDN injects into the hosted page. The CSP refuses it too, so it never loads.',
+    );
+  }
+  out.push('');
+  out.push('### Source IP');
+  out.push('');
+  out.push('| Seen by | Masked for publication |');
+  out.push('| --- | --- |');
+  out.push(`| This dashboard (visitor address) | \`${j.sourceIp.siteSees ?? '—'}\` |`);
+  out.push(`| \`api.ipify.org\` through the browser's mixnet client | \`${j.sourceIp.mixnetExit ?? '—'}\` |`);
+  out.push('');
+  out.push(`**Addresses differ: ${j.sourceIp.differ ? 'yes' : 'no'}**`);
+  out.push('');
+  out.push('### Bypass probes');
+  out.push('');
+  out.push(
+    'Each browser egress API is tried against a BNB RPC host twice: through the guarded API, then through the untouched native API, so the browser\'s Content-Security-Policy is tested without the guard.',
+  );
+  out.push('');
+  out.push('| API | Target | Guard | Browser CSP | Result |');
+  out.push('| --- | --- | --- | --- | --- |');
+  for (const p of b.probes) {
+    out.push(`| \`${p.api}\` | \`${p.target}\` | ${p.guard ? 'refused' : 'allowed'} | ${p.csp ? 'refused' : 'allowed'} | ${p.blocked ? 'PASS' : 'FAIL'} |`);
+  }
+  out.push('');
+  out.push('### Latency');
+  out.push('');
+  out.push(`Tunnel setup in the browser: **${fmtMs(b.setup.setupMs)}** (WASM load, topology, gateway registration, exit selection). Not included below.`);
+  out.push('');
+  out.push('| Flow | Runs | Mixnet time per run | Median |');
+  out.push('| --- | ---: | --- | ---: |');
+  for (const [id, list] of Object.entries(j.flows)) {
+    const samples = list.filter((r) => r.ok && r.mixnetMs !== null).map((r) => r.mixnetMs as number);
+    out.push(`| \`${id}\` | ${list.length} | ${samples.map(fmtMs).join(', ') || '—'} | ${fmtMs(median(samples))} |`);
+  }
+  out.push('');
+  out.push('### Enforcement layers in the browser');
+  out.push('');
+  out.push(
+    '1. **Content-Security-Policy header** (`src/browser/policy.ts`): `connect-src` allows this site, `https://validator.nymtech.net` and `wss:` only. The mixnet worker is a `blob:` worker and inherits it, so neither page nor worker can open HTTPS to any BNB host.',
+  );
+  out.push(
+    '2. **Page lockdown:** once the worker exists, the page adds a second policy, `connect-src \'self\'`. Policies intersect, so the page loses `wss:` and the Nym API; the worker keeps what it needs.',
+  );
+  out.push(
+    '3. **Page guard** (`src/browser/page-guard.ts`): cross-origin `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` throw before the browser is asked.',
+  );
+  out.push(
+    '4. **Worker shim** (`src/browser/worker-shim.ts`): prepended to the Nym worker before its code runs; records every connection it opens and refuses HTTP(S) outside the Nym API.',
+  );
+  out.push('');
+  out.push('### Limits of browser mode');
+  out.push('');
+  out.push(
+    '- `wss:` stays open for the worker because entry gateways are ordinary Nym nodes on arbitrary hosts. A BNB WebSocket RPC from the worker would pass the CSP; the worker shim records it, and Nymlane\'s flows never open one.',
+  );
+  out.push(
+    '- This site sees the visitor\'s IP when it serves the page, and the entry gateway sees it when the tunnel connects. Neither sees the RPC payloads; the RPC provider sees the Nym exit\'s address.',
+  );
+  out.push(
+    '- Extensions and the browser itself (DNS prefetch, safe browsing, sync) are outside any page\'s control.',
+  );
+  out.push('');
+  return out;
 }
 
 async function main(): Promise<number> {
@@ -238,6 +384,7 @@ async function main(): Promise<number> {
     options: {
       help: { type: 'boolean', default: false },
       evidence: { type: 'string' },
+      'browser-evidence': { type: 'string' },
       'out-dir': { type: 'string', default: 'reports' },
     },
   });
@@ -248,6 +395,11 @@ async function main(): Promise<number> {
 
   const evidencePath = await findEvidence(parsed.values.evidence);
   const evidence = JSON.parse(await readFile(evidencePath, 'utf8')) as Evidence;
+  const browserPath = await findEvidence(parsed.values['browser-evidence'], 'browser').catch((error) => {
+    if (parsed.values['browser-evidence']) throw error;
+    return null;
+  });
+  const browser = browserPath ? (JSON.parse(await readFile(browserPath, 'utf8')) as BrowserEvidence) : null;
   const outDir = resolve(process.cwd(), parsed.values['out-dir'] ?? 'reports');
   await mkdir(outDir, { recursive: true });
 
@@ -289,6 +441,9 @@ async function main(): Promise<number> {
     allAppEgressMixnet,
     allDirectEgressClearnet,
   };
+  if (browser) {
+    (checks as Record<string, boolean>).browserMode = Object.values(browser.checks).every(Boolean);
+  }
   const status = Object.values(checks).every(Boolean) ? 'PASS' : 'INCOMPLETE';
 
   const directHosts = [...new Set(evidence.egress.direct.map((event) => event.host))].sort();
@@ -517,6 +672,8 @@ async function main(): Promise<number> {
     lines.push('');
   }
 
+  if (browser && browserPath) lines.push(...renderBrowserSection(browser, basename(browserPath)));
+
   // Reproduction
   lines.push('## Reproduction');
   lines.push('');
@@ -527,6 +684,9 @@ async function main(): Promise<number> {
   lines.push(`npm run benchmark -- --runs ${evidence.environment.runsPerFlow}`);
   lines.push(`npm run report -- --evidence evidence/${evidenceFile}`);
   lines.push('npm run cli -- flows');
+  lines.push('# browser mode: build the bundle, serve, then drive headless Chrome');
+  lines.push('npm run build:browser && npm run serve   # another terminal');
+  lines.push('npm run browser-evidence -- --url http://127.0.0.1:8799/');
   lines.push('```');
   lines.push('');
   lines.push(
@@ -542,7 +702,7 @@ async function main(): Promise<number> {
     '- User flows are read-only on BSC mainnet. The only write flow is on BSC testnet (chain 97) with a disposable key and no mainnet funds.',
   );
   lines.push(
-    '- A hosted dashboard adds one clearnet leg by nature: the browser fetches the dashboard and calls its own API from the app origin (listed in Part 1). The sensitive leg — the Node runtime\'s RPC traffic — goes through the mixnet.',
+    '- A hosted dashboard adds one clearnet leg by nature: the browser fetches the dashboard and calls its own API from the app origin (listed in Part 1). In server mode the sensitive leg, the Node runtime\'s RPC traffic, goes through the mixnet. In browser mode (Part 5) the visitor\'s own RPC traffic goes through a mixnet client in their browser.',
   );
   lines.push('');
 
@@ -605,6 +765,7 @@ async function main(): Promise<number> {
       latestResult: latest,
     })),
     registry: OUTBOUND_FLOW_CATALOG,
+    browserMode: browser && browserPath ? browserJson(browser, basename(browserPath)) : null,
   };
   await writeFile(
     resolve(outDir, 'routing-report.json'),
