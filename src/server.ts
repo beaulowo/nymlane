@@ -369,6 +369,32 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   }
 }
 
+/**
+ * Cloudflare rewrites cache-control on .js/.css to a 4-hour browser TTL, so a visitor could
+ * run a stale app.js against a fresh index.html. Asset URLs carry the file's mtime and size,
+ * which changes them on every deploy, including static-only copies with no restart.
+ */
+const VERSIONED: Record<string, Array<[string, string]>> = {
+  [join(WEB_DIR, 'index.html')]: [
+    ['./styles.css', 'styles.css'],
+    ['./app.js', 'app.js'],
+  ],
+  [join(WEB_DIR, 'app.js')]: [['./browser/nymlane-browser.js', 'browser/nymlane-browser.js']],
+};
+
+async function versionAssetUrls(path: string, body: Buffer): Promise<Buffer> {
+  const refs = VERSIONED[path];
+  if (!refs) return body;
+  let text = body.toString('utf8');
+  for (const [ref, rel] of refs) {
+    const info = await stat(join(WEB_DIR, rel)).catch(() => null);
+    if (!info) continue;
+    const v = `${Math.round(info.mtimeMs).toString(36)}${info.size.toString(36)}`;
+    text = text.split(ref).join(`${ref}?v=${v}`);
+  }
+  return Buffer.from(text);
+}
+
 async function serveFile(
   res: http.ServerResponse,
   path: string,
@@ -380,7 +406,8 @@ async function serveFile(
     if (!info.isFile()) return false;
     // The browser bundle carries the Nym client WASM (~18 MB); its Brotli copy is ~4 MB.
     const brotli = /\bbr\b/.test(acceptEncoding) && existsSync(`${path}.br`);
-    const body = await readFile(brotli ? `${path}.br` : path);
+    let body: Buffer = await readFile(brotli ? `${path}.br` : path);
+    if (!brotli) body = await versionAssetUrls(path, body);
     const headers: http.OutgoingHttpHeaders = {
       'content-type': MIME[extname(path)] ?? 'application/octet-stream',
       'cache-control': cache,
