@@ -1,8 +1,10 @@
 import type { Address } from 'viem';
 
+export type ChainKey = 'bsc' | 'bsc-testnet' | 'opbnb';
+
 export interface ChainConfig {
-  id: 56 | 97;
-  key: 'bsc' | 'bsc-testnet';
+  id: 56 | 97 | 204;
+  key: ChainKey;
   name: string;
   rpcUrl: string;
   explorerTxUrl: string;
@@ -26,6 +28,26 @@ export const BSC_TESTNET: ChainConfig = {
   explorerTxUrl: 'https://testnet.bscscan.com/tx/',
   nativeSymbol: 'tBNB',
 };
+
+export const OPBNB_MAINNET: ChainConfig = {
+  id: 204,
+  key: 'opbnb',
+  name: 'opBNB Mainnet',
+  rpcUrl: 'https://opbnb-mainnet-rpc.bnbchain.org',
+  explorerTxUrl: 'https://opbnbscan.com/tx/',
+  nativeSymbol: 'BNB',
+};
+
+export const OPBNB_WBNB: Address = '0x4200000000000000000000000000000000000006';
+export const MULTICALL3_ADDRESS: Address = '0xcA11bde05977b3631167028862bE2a173976CA11';
+export const BSC_TESTNET_WBNB: Address = '0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd';
+export const DEFILLAMA_BNB_PRICE_URL = 'https://coins.llama.fi/prices/current/coingecko:binancecoin';
+
+export const CHAINS_BY_KEY = {
+  bsc: BSC_MAINNET,
+  'bsc-testnet': BSC_TESTNET,
+  opbnb: OPBNB_MAINNET,
+} as const satisfies Record<ChainKey, ChainConfig>;
 
 export interface TokenConfig {
   symbol: string;

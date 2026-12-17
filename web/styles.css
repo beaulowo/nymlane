@@ -355,6 +355,7 @@ a, button, summary, .flow-option { touch-action: manipulation; -webkit-tap-highl
   font-variant-numeric: tabular-nums;
 }
 .bypass-figures div:first-child dd:not(.failed) { color: #B2A8FF; }
+#negative-control { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .proof-footer { align-items: baseline; font-size: 0.9375rem; font-weight: 500; }
 .report-links { gap: 1.5rem; }
 summary { width: fit-content; cursor: pointer; padding-block: 0.45rem; font-weight: 600; }
@@ -617,6 +618,8 @@ summary::marker { font-size: 0.8125rem; }
 .panel-meta, .fine { color: var(--ink-3); font-size: 0.9375rem; }
 .panel-meta { margin: 0.35rem 0 1.25rem; }
 .fine { margin-top: 0.6rem; max-width: 46ch; }
+.exit-node { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.65rem; overflow-wrap: anywhere; }
+.exit-node span { font: 400 0.875rem var(--font-mono); }
 .ip-compare { display: grid; gap: 0.55rem; }
 .ip-row {
   display: grid;
@@ -636,7 +639,7 @@ summary::marker { font-size: 0.8125rem; }
 .latency-chart { display: grid; gap: 1rem; font-variant-numeric: tabular-nums; }
 .lat-row { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 0.05rem 1rem; }
 .lat-heading { display: grid; grid-row: span 2; align-content: center; font-size: 0.9375rem; }
-.lat-name { font: 600 0.9375rem var(--font-mono); }
+.lat-name { overflow-wrap: anywhere; font: 600 0.9375rem var(--font-mono); }
 .lat-bar {
   display: grid;
   grid-template-columns: 3rem minmax(0, 1fr) 4.25rem;
@@ -686,8 +689,8 @@ summary::marker { font-size: 0.8125rem; }
 .output .mono { font-family: var(--font-mono); font-size: 0.85rem; }
 
 .output { padding-right: 1rem; }
-.output + .output { padding-left: 1.25rem; border-left: 1px solid var(--line); }
-.output:last-child { padding-right: 0; }
+.output:where(:not(:nth-child(3n + 1))) { padding-left: 1.25rem; border-left: 1px solid var(--line); }
+.output:nth-child(3n), .output:last-child { padding-right: 0; }
 
 /* Flow map */
 .flow-group + .flow-group { margin-top: 2rem; }

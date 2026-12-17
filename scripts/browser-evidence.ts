@@ -12,7 +12,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
-import { BSC_MAINNET } from '../src/bnb/chains.js';
+import { BSC_MAINNET, OPBNB_MAINNET, DEFILLAMA_BNB_PRICE_URL } from '../src/bnb/chains.js';
 
 const { values } = parseArgs({
   options: {
@@ -69,10 +69,11 @@ const inPage = `(async ({ address, runs }) => {
     };
   };
   const setup = await m.startBrowserRuntime();
-  const flows = { 'balance-sync': [], 'agent-quote': [] };
+  const flows = { 'balance-sync': [], 'agent-quote': [], 'opbnb-sync': [] };
   for (let i = 0; i < runs; i++) {
     flows['balance-sync'].push(await collect('balance-sync', { address }));
     flows['agent-quote'].push(await collect('agent-quote', { amount: '1' }));
+    flows['opbnb-sync'].push(await collect('opbnb-sync', { address }));
   }
   const ip = await m.checkExitIp().catch((e) => ({ error: e.message }));
   const probes = await m.runBypassProbes();
@@ -83,13 +84,27 @@ const result: any = await page.evaluate(inPage);
 const finishedAt = new Date().toISOString();
 await browser.close();
 
-const forbidden = new Set([new URL(BSC_MAINNET.rpcUrl).host, 'bsc-rpc.publicnode.com', 'api.ipify.org']);
+const forbidden = new Set([
+  new URL(BSC_MAINNET.rpcUrl).host,
+  new URL(OPBNB_MAINNET.rpcUrl).host,
+  new URL(DEFILLAMA_BNB_PRICE_URL).host,
+  'bsc-rpc.publicnode.com', 'api.ipify.org', 'evil-gateway.example', 'evil-gateway.example:9001',
+]);
 const leaked = wire.filter((w) => forbidden.has(w.host) && !w.outcome.startsWith('failed: csp'));
+const isLoopback = (ip: string | null | undefined): boolean =>
+  typeof ip === 'string' && /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/i.test(ip.trim());
+const targetHost = new URL(values.url!).hostname.toLowerCase();
+const isLocalTarget = targetHost === '127.0.0.1' || targetHost === 'localhost' || targetHost === '::1' || targetHost === '[::1]';
 const checks = {
   setup: typeof result.setup?.setupMs === 'number',
   flowsSucceeded: Object.values(result.flows).every((list) => (list as Array<{ ok: boolean }>).every((r) => r.ok)),
-  exitIpDiffers: 'mixnetExit' in result.ip && !!result.ip.mixnetExit && result.ip.mixnetExit !== result.ip.siteSees,
-  probesBlocked: result.probes.length === 5 && result.probes.every((p: { blocked: boolean }) => p.blocked),
+  exitIpDiffers:
+    'mixnetExit' in result.ip &&
+    Boolean(result.ip.siteSees) &&
+    Boolean(result.ip.mixnetExit) &&
+    result.ip.mixnetExit !== result.ip.siteSees &&
+    (isLocalTarget || !isLoopback(result.ip.siteSees)),
+  probesBlocked: result.probes.length >= 6 && result.probes.every((p: { blocked: boolean }) => p.blocked),
   noDirectRpcOnWire: leaked.length === 0,
 };
 

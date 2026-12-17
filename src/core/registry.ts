@@ -1,4 +1,11 @@
-import { BSC_TESTNET } from '../bnb/chains.js';
+import {
+  BSC_TESTNET,
+  BSC_TESTNET_WBNB,
+  DEFILLAMA_BNB_PRICE_URL,
+  MULTICALL3_ADDRESS,
+  OPBNB_MAINNET,
+  OPBNB_WBNB,
+} from '../bnb/chains.js';
 import type { Route } from './types.js';
 
 export type FlowKind = 'user-flow' | 'nym-control' | 'benchmark' | 'website';
@@ -42,14 +49,34 @@ export const USER_FLOWS: readonly UserFlowDefinition[] = [
     id: 'agent-quote',
     kind: 'user-flow',
     route: 'mixnet',
-    destination: 'https://bsc-dataseed.bnbchain.org',
+    destination: `https://bsc-dataseed.bnbchain.org, ${new URL(DEFILLAMA_BNB_PRICE_URL).origin}`,
     chain: 'BSC mainnet (56)',
-    summary: 'Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price.',
+    summary:
+      'Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price, with the DeFiLlama BNB/USD spot price.',
     rpcMethods: [
       'eth_blockNumber',
       'eth_gasPrice',
       'eth_call:PancakeRouter.getAmountsOut(BNB->USDT)',
       'eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)',
+      'GET coins.llama.fi/prices/current/coingecko:binancecoin',
+    ],
+    steps: [
+      'Single JSON-RPC batch over one mixnet HTTPS request',
+      'DeFiLlama BNB/USD price API over a parallel mixnet HTTPS request',
+    ],
+  },
+  {
+    id: 'opbnb-sync',
+    kind: 'user-flow',
+    route: 'mixnet',
+    destination: OPBNB_MAINNET.rpcUrl,
+    chain: 'opBNB mainnet (204)',
+    summary: `opBNB L2 balance sync: chain check, block, gas price and one Multicall3 call for BNB and predeploy WBNB (${OPBNB_WBNB}).`,
+    rpcMethods: [
+      'eth_chainId',
+      'eth_blockNumber',
+      'eth_gasPrice',
+      `eth_call:Multicall3(${MULTICALL3_ADDRESS}).aggregate3[getEthBalance, WBNB.balanceOf]`,
     ],
     steps: ['Single JSON-RPC batch over one mixnet HTTPS request'],
   },
@@ -76,6 +103,32 @@ export const USER_FLOWS: readonly UserFlowDefinition[] = [
       'Sign locally (legacy tx, chain 97)',
       'Broadcast raw transaction over mixnet',
       'Poll receipt + transaction over mixnet until confirmed',
+    ],
+  },
+  {
+    id: 'testnet-wbnb-wrap',
+    kind: 'user-flow',
+    route: 'mixnet',
+    destination: BSC_TESTNET.rpcUrl,
+    chain: 'BSC testnet (97)',
+    summary: `Contract write: local signing of WBNB.deposit() (${BSC_TESTNET_WBNB}) for a small tBNB amount, then the Deposit event and WBNB balance delta are verified, all over the mixnet.`,
+    rpcMethods: [
+      'eth_chainId',
+      'eth_getTransactionCount',
+      'eth_gasPrice',
+      'eth_estimateGas',
+      'eth_getBalance',
+      'eth_call:WBNB.balanceOf',
+      'eth_sendRawTransaction',
+      'eth_getTransactionReceipt',
+      'eth_getTransactionByHash',
+    ],
+    steps: [
+      'Preflight batch: chain id, nonce, gas price, gas estimate, tBNB and WBNB balance',
+      'Sign WBNB.deposit() locally (legacy tx, chain 97)',
+      'Broadcast raw transaction over mixnet',
+      'Poll receipt until confirmed and verify the Deposit event',
+      'Read WBNB balance again and compute the delta',
     ],
   },
 ];
@@ -142,11 +195,11 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     id: 'browser-user-flows',
     kind: 'website',
     route: 'mixnet',
-    destination: 'https://bsc-dataseed.bnbchain.org',
-    chain: 'BSC mainnet (56)',
+    destination: 'https://bsc-dataseed.bnbchain.org, https://opbnb-mainnet-rpc.bnbchain.org, https://coins.llama.fi',
+    chain: 'BSC mainnet (56), opBNB mainnet (204)',
     summary:
-      "Browser mode: balance-sync and agent-quote run in the visitor's browser through a Nym client in a Web Worker, so the RPC provider sees a Nym exit instead of the visitor.",
-    rpcMethods: ['same as balance-sync and agent-quote'],
+      "Browser mode: balance-sync, agent-quote and opbnb-sync run in the visitor's browser through a Nym client in a Web Worker, so the RPC and API providers see a Nym exit instead of the visitor.",
+    rpcMethods: ['same as balance-sync, agent-quote and opbnb-sync'],
   },
   {
     id: 'wallet-testnet',
@@ -156,6 +209,26 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     chain: 'BSC testnet (97)',
     summary: 'The browser wallet reads tBNB, checks fees, signs in the tab after review and verifies the transaction receipt over Nym.',
     rpcMethods: ['eth_chainId', 'eth_blockNumber', 'eth_getBalance', 'same as testnet-transfer'],
+  },
+  {
+    id: 'chrome-extension-wallet',
+    kind: 'website',
+    route: 'mixnet',
+    destination: BSC_TESTNET.rpcUrl,
+    chain: 'BSC testnet (97)',
+    summary:
+      'Chrome MV3 extension: an EIP-6963 provider for dApps whose balance reads and approved testnet transfers run through a Nym client in an offscreen document.',
+    rpcMethods: ['eth_chainId', 'eth_getBalance', 'same as testnet-transfer'],
+  },
+  {
+    id: 'tri-transport-checks',
+    kind: 'benchmark',
+    route: 'mixnet',
+    destination: 'mix-dns: bsc-dataseed.bnbchain.org, opbnb-mainnet-rpc.bnbchain.org; mix-websocket: wss://bsc-rpc.publicnode.com',
+    chain: 'BSC mainnet (56), opBNB mainnet (204)',
+    summary:
+      'Benchmark and CLI only: hostname resolution through mix-dns, and an eth_subscribe newHeads stream through mix-websocket that must deliver live BSC blocks.',
+    rpcMethods: ['eth_subscribe:newHeads', 'eth_unsubscribe'],
   },
   {
     id: 'browser-tunnel-keepalive',
@@ -194,6 +267,17 @@ export const SUPPORT_FLOWS: readonly OutboundFlowDefinition[] = [
     chain: 'BSC testnet (97)',
     summary: 'Relay builds only. Encrypted testnet balance requests go to a relay. The gateway uses Nym for BSC.',
     reason: 'A preconnected gateway avoids browser startup. The relay sees the client IP, the gateway sees the address. Independent operators are required for separation.',
+  },
+  {
+    id: 'nym-directory-exit-check',
+    kind: 'nym-control',
+    route: 'clearnet',
+    destination: 'https://validator.nymtech.net',
+    chain: null,
+    summary:
+      'The optional Compare IPs button on the dashboard asks this site’s /api/exit-node to match the Nym exit IP against the public Nym directory.',
+    reason:
+      'Wallet and agent flows never call this endpoint. The server caches the directory for 5 minutes and matches the exit IP locally. The benchmark checks the directory after the measured flows.',
   },
   {
     id: 'browser-client-ip',

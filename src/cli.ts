@@ -13,7 +13,13 @@ import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
 import { runAgentQuote } from './bnb/flows/agent-quote.js';
 import { runBalanceSync } from './bnb/flows/balance-sync.js';
+import { runOpbnbSync } from './bnb/flows/opbnb-sync.js';
 import { runTestnetTransfer } from './bnb/flows/testnet-transfer.js';
+import { runTestnetWbnbWrap } from './bnb/flows/testnet-wbnb-wrap.js';
+import { runMixDnsCheck, runMixWebSocketNewHeads } from './core/tri-transport.js';
+
+const TRI_DNS_HOSTS = ['bsc-dataseed.bnbchain.org', 'opbnb-mainnet-rpc.bnbchain.org'];
+const TRI_WSS_URL = 'wss://bsc-rpc.publicnode.com';
 
 const HELP = `Nymlane — private network lane for BNB Chain wallets and agents
 
@@ -21,16 +27,21 @@ Usage:
   nymlane flows
   nymlane balance-sync --address <0x...>
   nymlane agent-quote [--amount <bnb>]
+  nymlane opbnb-sync --address <0x...>
   nymlane testnet-transfer [--to <0x...>] [--amount <tbnb>]
+  nymlane testnet-wbnb-wrap [--amount <tbnb>]
+  nymlane tri-transport
 
 Options:
   --json                 Print machine-readable JSON
-  --receipt-timeout <ms> testnet-transfer receipt budget (default 180000)
-  --poll-interval <ms>   testnet-transfer poll spacing (default 1000)
+  --receipt-timeout <ms> testnet write receipt budget (default 180000)
+  --poll-interval <ms>   testnet write poll spacing (default 1000)
   -h, --help             Show this help
 
 Every user flow runs exclusively through the Nym mixnet. There is no clearnet fallback.
-The testnet-transfer key is read from NYMLANE_TESTNET_PRIVATE_KEY (disposable testnet only).`;
+testnet-wbnb-wrap wraps 0.00001 tBNB by default (max 0.01).
+tri-transport resolves BNB RPC hosts with mix-dns and reads live BSC blocks over mix-websocket.
+Testnet writes read the key from NYMLANE_TESTNET_PRIVATE_KEY (disposable testnet only).`;
 
 interface CliOptions {
   help: boolean;
@@ -208,6 +219,45 @@ function printHumanResult(
         `${quote.pair.padEnd(9)} ${quote.amountInFormatted} BNB -> ${compactDecimal(quote.amountOutFormatted)} ${quote.tokenOut.symbol}`,
       );
     }
+    if (r.spotPriceUsd) {
+      console.log(`BNB/USD  $${compactDecimal(String(r.spotPriceUsd.priceUsd), 2)} (DeFiLlama)`);
+    }
+  } else if (flowId === 'opbnb-sync') {
+    const r = result as unknown as Awaited<ReturnType<typeof runOpbnbSync>>;
+    console.log(`\nNymlane · ${r.flowId} · mixnet`);
+    console.log(`Address  ${r.address}`);
+    console.log(`Chain    ${r.chain} (${r.chainId}) · block ${r.blockNumber}`);
+    console.log(`Gas      ${compactDecimal(r.gasPriceGwei, 6)} gwei`);
+    console.log(`BNB      ${compactDecimal(r.native.formatted)}`);
+    console.log(`WBNB     ${compactDecimal(r.wbnb.formatted)}`);
+    console.log(`Multicall3 ${r.multicall3}${r.multicall3Verified ? ' (verified)' : ''}`);
+  } else if (flowId === 'testnet-wbnb-wrap') {
+    const r = result as unknown as Awaited<ReturnType<typeof runTestnetWbnbWrap>>;
+    console.log(`\nNymlane · ${r.flowId} · mixnet`);
+    console.log(`Status   ${r.status}`);
+    console.log(`Tx       ${r.transactionHash}`);
+    console.log(`Block    ${r.blockNumber} · nonce ${r.nonce} · polls ${r.polls} · broadcast ${r.broadcast}`);
+    console.log(`Call     ${r.contract}.${r.method} from ${r.from}`);
+    console.log(`Wrapped  ${r.value.formatted} ${r.value.symbol}`);
+    console.log(`WBNB     ${compactDecimal(r.wbnbBefore.formatted)} -> ${compactDecimal(r.wbnbAfter.formatted)} (+${r.wbnbDelta.formatted})`);
+    console.log(`Deposit  ${r.depositEventVerified ? 'event verified' : 'event missing'}`);
+    console.log(
+      `Fee      ${r.fee.formatted} ${r.fee.symbol} (${r.gasUsed} gas @ ${compactDecimal(r.effectiveGasPriceGwei, 6)} gwei)`,
+    );
+    console.log(`Explorer ${r.explorerUrl}`);
+  } else if (flowId === 'tri-transport') {
+    const r = result as unknown as TriTransportResult;
+    console.log(`\nNymlane · tri-transport · mixnet`);
+    for (const item of r.mixDns) {
+      console.log(
+        `mix-dns  ${item.hostname} -> ${item.ok ? item.resolvedIp : 'FAILED'} (${item.durationMs}ms)`,
+      );
+    }
+    const ws = r.mixWebSocket;
+    console.log(`mix-ws   ${ws.url} · ${ws.heads.length} head(s) in ${ws.durationMs}ms`);
+    for (const head of ws.heads) {
+      console.log(`         block ${head.blockNumber} ${head.blockHash}`);
+    }
   } else if (flowId === 'testnet-transfer') {
     const r = result as unknown as Awaited<ReturnType<typeof runTestnetTransfer>>;
     console.log(`\nNymlane · ${r.flowId} · mixnet`);
@@ -233,6 +283,24 @@ function printHumanResult(
   );
   if (evidencePath) console.log(`Evidence ${evidencePath}`);
   console.log('');
+}
+
+interface TriTransportResult {
+  mixDns: Awaited<ReturnType<typeof runMixDnsCheck>>;
+  mixWebSocket: Awaited<ReturnType<typeof runMixWebSocketNewHeads>>;
+}
+
+/** Shared by testnet writes: positive receipt budget and non-negative poll spacing, or an error. */
+function receiptOptions(options: CliOptions): { receiptTimeoutMs?: number; pollIntervalMs?: number } | string {
+  const receiptTimeoutMs = options['receipt-timeout'] ? Number(options['receipt-timeout']) : undefined;
+  const pollIntervalMs = options['poll-interval'] ? Number(options['poll-interval']) : undefined;
+  if (receiptTimeoutMs !== undefined && (!Number.isFinite(receiptTimeoutMs) || receiptTimeoutMs <= 0)) {
+    return '--receipt-timeout must be a positive number of milliseconds';
+  }
+  if (pollIntervalMs !== undefined && (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 0)) {
+    return '--poll-interval must be a non-negative number of milliseconds';
+  }
+  return { receiptTimeoutMs, pollIntervalMs };
 }
 
 async function main(): Promise<number> {
@@ -286,7 +354,21 @@ async function main(): Promise<number> {
         );
         return result as unknown as Record<string, unknown>;
       });
-    case 'testnet-transfer': {
+    case 'opbnb-sync': {
+      if (!options.address) {
+        console.error('opbnb-sync requires --address <0x...>');
+        return 1;
+      }
+      return runShieldedFlow('opbnb-sync', options, async (runtime) => {
+        const result = await runOpbnbSync(
+          { address: options.address as Address },
+          { transport: runtime.transport, progress: options.json ? undefined : printProgress },
+        );
+        return result as unknown as Record<string, unknown>;
+      });
+    }
+    case 'testnet-transfer':
+    case 'testnet-wbnb-wrap': {
       const privateKey = process.env.NYMLANE_TESTNET_PRIVATE_KEY;
       if (!privateKey) {
         console.error(
@@ -294,33 +376,48 @@ async function main(): Promise<number> {
         );
         return 1;
       }
+      const receipt = receiptOptions(options);
+      if (typeof receipt === 'string') {
+        console.error(receipt);
+        return 1;
+      }
+      const progress = options.json ? undefined : printProgress;
+      if (command === 'testnet-wbnb-wrap') {
+        return runShieldedFlow('testnet-wbnb-wrap', options, async (runtime) => {
+          const result = await runTestnetWbnbWrap(
+            { privateKey: privateKey as Hex, amountTbnb: options.amount, ...receipt },
+            { transport: runtime.transport, progress },
+          );
+          return result as unknown as Record<string, unknown>;
+        });
+      }
       const to = options.to ?? process.env.NYMLANE_TESTNET_RECIPIENT;
-      const receiptTimeout = options['receipt-timeout']
-        ? Number(options['receipt-timeout'])
-        : undefined;
-      const pollInterval = options['poll-interval'] ? Number(options['poll-interval']) : undefined;
-      if (receiptTimeout !== undefined && (!Number.isFinite(receiptTimeout) || receiptTimeout <= 0)) {
-        console.error('--receipt-timeout must be a positive number of milliseconds');
-        return 1;
-      }
-      if (pollInterval !== undefined && (!Number.isFinite(pollInterval) || pollInterval < 0)) {
-        console.error('--poll-interval must be a non-negative number of milliseconds');
-        return 1;
-      }
       return runShieldedFlow('testnet-transfer', options, async (runtime) => {
         const result = await runTestnetTransfer(
           {
             privateKey: privateKey as Hex,
             to: to as Address | undefined,
             amountTbnb: options.amount,
-            receiptTimeoutMs: receiptTimeout,
-            pollIntervalMs: pollInterval,
+            ...receipt,
           },
-          { transport: runtime.transport, progress: options.json ? undefined : printProgress },
+          { transport: runtime.transport, progress },
         );
         return result as unknown as Record<string, unknown>;
       });
     }
+    case 'tri-transport':
+      return runShieldedFlow('tri-transport', options, async () => {
+        const mixDns = await runMixDnsCheck(TRI_DNS_HOSTS);
+        const mixWebSocket = await runMixWebSocketNewHeads(TRI_WSS_URL, 2);
+        const failed = [
+          ...mixDns.filter((item) => !item.ok).map((item) => `mix-dns ${item.hostname}: ${item.error}`),
+          ...(mixWebSocket.ok ? [] : [`mix-websocket ${mixWebSocket.url}: ${mixWebSocket.error}`]),
+        ];
+        // No clearnet retry: a failed check fails the command.
+        if (failed.length > 0) throw new Error(`tri-transport check failed: ${failed.join('; ')}`);
+        const result: TriTransportResult = { mixDns, mixWebSocket };
+        return result as unknown as Record<string, unknown>;
+      });
     default:
       console.error(`Unknown command: ${command}\n`);
       console.log(HELP);

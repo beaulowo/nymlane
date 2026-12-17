@@ -1,12 +1,19 @@
-import type { Address, Hex } from 'viem';
+import { custom, type Address, type Hex } from 'viem';
+import type { ChainKey } from '../bnb/chains.js';
 import type { BalanceSyncResult } from '../bnb/flows/balance-sync.js';
 import type { AgentQuoteResult } from '../bnb/flows/agent-quote.js';
+import type { OpbnbSyncResult } from '../bnb/flows/opbnb-sync.js';
 import type { runTestnetBalance } from '../bnb/flows/testnet-balance.js';
 import type { TransferReview, TestnetTransferResult } from '../bnb/flows/testnet-transfer.js';
-import { runBrowserFlow, startBrowserRuntime, getBrowserEvidence, runBypassProbes, checkExitIp, type RunEvent } from './runtime.js';
+import { assertAllowedSdkRpcMethod } from '../sdk/protocol.js';
+import {
+  runBrowserFlow, startBrowserRuntime, getBrowserEvidence, runBypassProbes, checkExitIp, requestBrowserRpc, type RunEvent,
+} from './runtime.js';
 
 export type { TransferReview, RunEvent };
-export { runBrowserFlow, startBrowserRuntime, getBrowserEvidence, runBypassProbes, checkExitIp, EXIT_UNRESPONSIVE } from './runtime.js';
+export {
+  runBrowserFlow, startBrowserRuntime, getBrowserEvidence, runBypassProbes, checkExitIp, requestBrowserRpc, EXIT_UNRESPONSIVE,
+} from './runtime.js';
 export { dashboardCsp } from './policy.js';
 
 export function createBrowserNymlane(onEvent?: (event: RunEvent) => void) {
@@ -27,6 +34,16 @@ export function createBrowserNymlane(onEvent?: (event: RunEvent) => void) {
     getTestnetBalance: (address: Address) =>
       run<Awaited<ReturnType<typeof runTestnetBalance>>>('testnet-balance', { address }),
     getQuote: (amount = '1') => run<AgentQuoteResult>('agent-quote', { amount }),
+    getOpbnbBalance: (address: Address) => run<OpbnbSyncResult>('opbnb-sync', { address }),
+    /** One allowlisted JSON-RPC call through the mixnet; no retry, no clearnet fallback. */
+    request: requestBrowserRpc,
+    /** viem transport over the same route, e.g. createPublicClient({ chain: bsc, transport: viemTransport() }). */
+    viemTransport: (chain: ChainKey = 'bsc') => custom({
+      request: ({ method, params }) => {
+        assertAllowedSdkRpcMethod(method);
+        return requestBrowserRpc({ chain, method, params: params as readonly unknown[] | undefined });
+      },
+    }, { key: 'nymlane-browser-' + chain, name: 'Nymlane Browser Mixnet (' + chain + ')', retryCount: 0 }),
     sendTestnet: (transfer: {
       privateKey: Hex; to: Address; amountTbnb: string; confirm: (review: TransferReview) => Promise<boolean>;
     }) => run<TestnetTransferResult>('testnet-transfer', { transfer }),

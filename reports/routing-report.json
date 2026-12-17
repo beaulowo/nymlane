@@ -1,10 +1,13 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-16T06:12:39.923Z",
+  "generatedAt": "2026-12-17T16:18:22.881Z",
   "status": "PASS",
   "checks": {
     "allThreeFlowsMeasured": true,
+    "allFlowsMeasured": true,
     "sourceIpsDiffer": true,
+    "exitNodeVerified": true,
+    "negativeControlPassed": true,
     "bypassSelfTestPassed": true,
     "noViolations": true,
     "noAppPhaseNativeConnections": true,
@@ -12,10 +15,10 @@
     "allDirectEgressClearnet": true,
     "browserMode": true
   },
-  "evidenceFile": "benchmark-1797349610791.json",
+  "evidenceFile": "benchmark-1797523130796.json",
   "collectedAt": {
-    "startedAt": "2026-12-15T15:45:44.031Z",
-    "finishedAt": "2026-12-15T15:46:50.789Z"
+    "startedAt": "2026-12-17T15:56:12.444Z",
+    "finishedAt": "2026-12-17T15:58:50.793Z"
   },
   "environment": {
     "node": "26.13.1",
@@ -28,26 +31,38 @@
     "flows": [
       "balance-sync",
       "agent-quote",
-      "testnet-transfer"
+      "opbnb-sync",
+      "testnet-transfer",
+      "testnet-wbnb-wrap"
     ],
     "address": "0x000000000000000000000000000000000000dEaD",
     "quoteAmount": "1",
-    "transferAmount": "0.00005",
-    "transferRecipient": "0x68102527b6d20655450E56b9B66F8899d4617698",
+    "transferAmount": "0.00001",
+    "transferRecipient": null,
+    "selfTransfer": true,
+    "wrapAmount": "0.00001",
     "pollIntervalMs": 250,
     "receiptTimeoutMs": 240000,
     "echoService": "https://api.ipify.org",
     "directRpc": {
       "mainnet": "https://bsc-dataseed.bnbchain.org",
-      "testnet": "https://data-seed-prebsc-2-s1.bnbchain.org:8545"
+      "testnet": "https://data-seed-prebsc-2-s1.bnbchain.org:8545",
+      "opbnb": "https://opbnb-mainnet-rpc.bnbchain.org"
+    },
+    "triTransport": {
+      "dnsHosts": [
+        "bsc-dataseed.bnbchain.org",
+        "opbnb-mainnet-rpc.bnbchain.org"
+      ],
+      "wssUrl": "wss://bsc-rpc.publicnode.com"
     }
   },
   "tunnel": {
-    "setupMs": 20785,
+    "setupMs": 9503,
     "state": "ready",
     "hosts": [
       "validator.nymtech.net",
-      "node-09.privacymeow.fyi"
+      "exits-nl-05.aurorasky.org"
     ]
   },
   "echo": {
@@ -55,14 +70,25 @@
     "direct": {
       "ok": true,
       "masked": "203.0.113.0/24",
-      "durationMs": 514
+      "durationMs": 488
     },
     "mixnet": {
       "ok": true,
       "masked": "198.51.100.0/24",
-      "durationMs": 5520
+      "durationMs": 11019
     },
-    "different": true
+    "different": true,
+    "exitNodeMatch": {
+      "matched": true,
+      "checkedAt": "2026-12-17T15:58:50.793Z",
+      "totalNodesChecked": 903,
+      "nodeId": 1981,
+      "hostname": "nym-exit.node4.supermeia.com",
+      "location": "AU",
+      "ed25519Key": "AG1jucgspds2xXJAftZHr7tqf3haPNjWLyRsn9NzfWje",
+      "exitIpr": true,
+      "exitNr": true
+    }
   },
   "bypass": {
     "passed": true,
@@ -109,7 +135,7 @@
         "destination": "tcp://data-seed-prebsc-2-s1.bnbchain.org:443",
         "blocked": true,
         "errorName": "BypassBlockedError",
-        "errorMessage": "Direct egress blocked by Nymlane guard: net.connect -> tcp://data-seed-prebsc-2-s1.bnbchain.org:8545:443"
+        "errorMessage": "Direct egress blocked by Nymlane guard: net.connect -> tcp://data-seed-prebsc-2-s1.bnbchain.org:443"
       },
       {
         "api": "tls.connect",
@@ -138,27 +164,70 @@
     "blockedAttempts": 9,
     "tunnelHosts": [
       "validator.nymtech.net",
-      "node-09.privacymeow.fyi"
-    ]
+      "exits-nl-05.aurorasky.org"
+    ],
+    "negativeControl": {
+      "passed": true,
+      "target": "127.0.0.1:63310",
+      "caughtHost": "127.0.0.1",
+      "caughtPort": 63310,
+      "caughtCount": 1
+    }
+  },
+  "triTransport": {
+    "mixDns": [
+      {
+        "hostname": "bsc-dataseed.bnbchain.org",
+        "ok": true,
+        "resolvedIp": "99.83.157.69",
+        "durationMs": 1
+      },
+      {
+        "hostname": "opbnb-mainnet-rpc.bnbchain.org",
+        "ok": true,
+        "resolvedIp": "76.223.60.84",
+        "durationMs": 0
+      }
+    ],
+    "mixWebSocket": {
+      "url": "wss://bsc-rpc.publicnode.com",
+      "ok": true,
+      "subscriptionId": "0x1d2dc24ff32fa2b7a5bdcfa23c9c9a5a",
+      "heads": [
+        {
+          "blockNumber": "139901284",
+          "blockHash": "0xe62a020014475862920440edcddb9bf7afac254329134f007d5316e308cd0462"
+        },
+        {
+          "blockNumber": "139901285",
+          "blockHash": "0x0df4945d2e8d141d69ea51ae54b78634d77fc360ce59c51803dbeca1af5d98b7"
+        }
+      ],
+      "durationMs": 8212
+    }
   },
   "egress": {
-    "appRequests": 27,
+    "appRequests": 58,
     "appRoutes": [
       "mixnet"
     ],
     "appHosts": [
       "api.ipify.org",
       "bsc-dataseed.bnbchain.org",
-      "data-seed-prebsc-2-s1.bnbchain.org"
+      "coins.llama.fi",
+      "data-seed-prebsc-2-s1.bnbchain.org",
+      "opbnb-mainnet-rpc.bnbchain.org"
     ],
-    "baselineRequests": 40,
+    "baselineRequests": 100,
     "baselineRoutes": [
       "clearnet"
     ],
     "baselineHosts": [
       "api.ipify.org",
       "bsc-dataseed.bnbchain.org",
-      "data-seed-prebsc-2-s1.bnbchain.org"
+      "coins.llama.fi",
+      "data-seed-prebsc-2-s1.bnbchain.org",
+      "opbnb-mainnet-rpc.bnbchain.org"
     ]
   },
   "flows": [
@@ -184,34 +253,34 @@
         "runs": 5,
         "successes": 5,
         "samples": [
-          409,
-          54,
-          53,
-          53,
-          52
+          491,
+          50,
+          49,
+          48,
+          50
         ],
-        "median": 53,
-        "min": 52,
-        "max": 409
+        "median": 50,
+        "min": 48,
+        "max": 491
       },
       "mixnet": {
         "ok": true,
         "runs": 5,
         "successes": 5,
         "samples": [
-          7360,
-          1050,
-          837,
-          771,
-          741
+          11587,
+          1128,
+          951,
+          1240,
+          1812
         ],
-        "median": 837,
-        "min": 741,
-        "max": 7360
+        "median": 1240,
+        "min": 951,
+        "max": 11587
       },
       "overhead": {
-        "addedMs": 784,
-        "ratio": 15.79245283018868
+        "addedMs": 1190,
+        "ratio": 24.8
       },
       "latestResult": {
         "flowId": "balance-sync",
@@ -219,11 +288,11 @@
         "chain": "BNB Smart Chain Mainnet",
         "chainId": 56,
         "address": "0x000000000000000000000000000000000000dEaD",
-        "blockNumber": "139515853",
+        "blockNumber": "139901054",
         "native": {
           "symbol": "BNB",
-          "raw": "18149717622123056735356391",
-          "formatted": "18149717.622123056735356391"
+          "raw": "18149843372983482349235976",
+          "formatted": "18149843.372983482349235976"
         },
         "nonce": 0,
         "tokens": [
@@ -232,16 +301,16 @@
             "name": "Wrapped BNB",
             "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
             "decimals": 18,
-            "raw": "27034963085224223239",
-            "formatted": "27.034963085224223239"
+            "raw": "27035013787763275693",
+            "formatted": "27.035013787763275693"
           },
           {
             "symbol": "USDT",
             "name": "Binance-Peg BSC-USD",
             "address": "0x55d398326f99059fF775485246999027B3197955",
             "decimals": 18,
-            "raw": "315283194584392021857992",
-            "formatted": "315283.194584392021857992"
+            "raw": "315540201904800172423874",
+            "formatted": "315540.201904800172423874"
           },
           {
             "symbol": "CAKE",
@@ -256,17 +325,19 @@
     },
     {
       "id": "agent-quote",
-      "title": "Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price.",
+      "title": "Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price, with the DeFiLlama BNB/USD spot price.",
       "chain": "BSC mainnet (56)",
-      "destination": "https://bsc-dataseed.bnbchain.org",
+      "destination": "https://bsc-dataseed.bnbchain.org, https://coins.llama.fi",
       "rpcMethods": [
         "eth_blockNumber",
         "eth_gasPrice",
         "eth_call:PancakeRouter.getAmountsOut(BNB->USDT)",
-        "eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)"
+        "eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)",
+        "GET coins.llama.fi/prices/current/coingecko:binancecoin"
       ],
       "steps": [
-        "Single JSON-RPC batch over one mixnet HTTPS request"
+        "Single JSON-RPC batch over one mixnet HTTPS request",
+        "DeFiLlama BNB/USD price API over a parallel mixnet HTTPS request"
       ],
       "measured": true,
       "direct": {
@@ -274,41 +345,41 @@
         "runs": 5,
         "successes": 5,
         "samples": [
-          52,
-          53,
-          50,
-          50,
-          51
+          383,
+          48,
+          45,
+          47,
+          287
         ],
-        "median": 51,
-        "min": 50,
-        "max": 53
+        "median": 48,
+        "min": 45,
+        "max": 383
       },
       "mixnet": {
         "ok": true,
         "runs": 5,
         "successes": 5,
         "samples": [
-          683,
-          905,
-          649,
-          1079,
-          971
+          9412,
+          1158,
+          1176,
+          1181,
+          1432
         ],
-        "median": 905,
-        "min": 649,
-        "max": 1079
+        "median": 1181,
+        "min": 1158,
+        "max": 9412
       },
       "overhead": {
-        "addedMs": 854,
-        "ratio": 17.745098039215687
+        "addedMs": 1133,
+        "ratio": 24.604166666666668
       },
       "latestResult": {
         "flowId": "agent-quote",
         "route": "mixnet",
         "chain": "BNB Smart Chain Mainnet",
         "chainId": 56,
-        "blockNumber": "139515861",
+        "blockNumber": "139901086",
         "amountBnb": "1",
         "gasPriceWei": "50000000",
         "gasPriceGwei": "0.05",
@@ -326,8 +397,8 @@
             },
             "amountInRaw": "1000000000000000000",
             "amountInFormatted": "1",
-            "amountOutRaw": "429909060706200000327",
-            "amountOutFormatted": "429.909060706200000327"
+            "amountOutRaw": "438685113628787084308",
+            "amountOutFormatted": "438.685113628787084308"
           },
           {
             "pair": "BNB/CAKE",
@@ -342,11 +413,89 @@
             },
             "amountInRaw": "1000000000000000000",
             "amountInFormatted": "1",
-            "amountOutRaw": "318621340812983214679",
-            "amountOutFormatted": "318.621340812983214679"
+            "amountOutRaw": "310778574941574222658",
+            "amountOutFormatted": "310.778574941574222658"
           }
         ],
-        "router": "0x10ed43c718714eb63d5aa57b78b54704e256024e"
+        "router": "0x10ed43c718714eb63d5aa57b78b54704e256024e",
+        "spotPriceUsd": {
+          "source": "coins.llama.fi",
+          "priceUsd": 439.443,
+          "timestamp": 1797523033
+        }
+      }
+    },
+    {
+      "id": "opbnb-sync",
+      "title": "opBNB L2 balance sync: chain check, block, gas price and one Multicall3 call for BNB and predeploy WBNB (0x4200000000000000000000000000000000000006).",
+      "chain": "opBNB mainnet (204)",
+      "destination": "https://opbnb-mainnet-rpc.bnbchain.org",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_blockNumber",
+        "eth_gasPrice",
+        "eth_call:Multicall3(0xcA11bde05977b3631167028862bE2a173976CA11).aggregate3[getEthBalance, WBNB.balanceOf]"
+      ],
+      "steps": [
+        "Single JSON-RPC batch over one mixnet HTTPS request"
+      ],
+      "measured": true,
+      "direct": {
+        "ok": true,
+        "runs": 5,
+        "successes": 5,
+        "samples": [
+          353,
+          54,
+          55,
+          55,
+          52
+        ],
+        "median": 55,
+        "min": 52,
+        "max": 353
+      },
+      "mixnet": {
+        "ok": true,
+        "runs": 5,
+        "successes": 5,
+        "samples": [
+          10411,
+          2636,
+          1977,
+          2104,
+          3289
+        ],
+        "median": 2636,
+        "min": 1977,
+        "max": 10411
+      },
+      "overhead": {
+        "addedMs": 2581,
+        "ratio": 47.92727272727273
+      },
+      "latestResult": {
+        "flowId": "opbnb-sync",
+        "route": "mixnet",
+        "chain": "opBNB Mainnet",
+        "chainId": 204,
+        "address": "0x000000000000000000000000000000000000dEaD",
+        "blockNumber": "217624510",
+        "gasPriceWei": "1000000",
+        "gasPriceGwei": "0.001",
+        "native": {
+          "symbol": "BNB",
+          "raw": "54873951359625818",
+          "formatted": "0.054873951359625818"
+        },
+        "wbnb": {
+          "symbol": "WBNB",
+          "address": "0x4200000000000000000000000000000000000006",
+          "raw": "0",
+          "formatted": "0"
+        },
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "multicall3Verified": true
       }
     },
     {
@@ -376,34 +525,34 @@
         "runs": 5,
         "successes": 5,
         "samples": [
-          838,
-          916,
-          912,
-          920,
-          920
+          1309,
+          656,
+          902,
+          898,
+          900
         ],
-        "median": 916,
-        "min": 838,
-        "max": 920
+        "median": 900,
+        "min": 656,
+        "max": 1309
       },
       "mixnet": {
         "ok": true,
         "runs": 5,
         "successes": 5,
         "samples": [
-          8047,
-          3323,
-          2823,
-          2677,
-          2623
+          10753,
+          4320,
+          4580,
+          6420,
+          5148
         ],
-        "median": 2823,
-        "min": 2623,
-        "max": 8047
+        "median": 5148,
+        "min": 4320,
+        "max": 10753
       },
       "overhead": {
-        "addedMs": 1907,
-        "ratio": 3.081877729257642
+        "addedMs": 4248,
+        "ratio": 5.72
       },
       "latestResult": {
         "flowId": "testnet-transfer",
@@ -411,23 +560,129 @@
         "chain": "BNB Smart Chain Testnet",
         "chainId": 97,
         "status": "success",
-        "transactionHash": "0xe5b0964a0b917e18553f5c14d75fbd3efc6a80254b05de6e81b639da230a0e75",
-        "explorerUrl": "https://testnet.bscscan.com/tx/0xe5b0964a0b917e18553f5c14d75fbd3efc6a80254b05de6e81b639da230a0e75",
-        "blockNumber": "148645667",
+        "transactionHash": "0xb2d35b58cb9e4a7a85287d22b5e6b2916325826927772d2ce80b5eec34ec818b",
+        "explorerUrl": "https://testnet.bscscan.com/tx/0xb2d35b58cb9e4a7a85287d22b5e6b2916325826927772d2ce80b5eec34ec818b",
+        "blockNumber": "149030002",
         "from": "0x8EE2aD4cd8D85Cbe793cE91E0744B9EB5899EeE0",
-        "to": "0x68102527b6d20655450E56b9B66F8899d4617698",
+        "to": "0x8EE2aD4cd8D85Cbe793cE91E0744B9EB5899EeE0",
         "value": {
-          "raw": "50000000000000",
-          "formatted": "0.00005",
+          "raw": "10000000000000",
+          "formatted": "0.00001",
           "symbol": "tBNB"
         },
-        "nonce": 10,
+        "nonce": 26,
         "gasUsed": "21000",
         "effectiveGasPriceWei": "100000000",
         "effectiveGasPriceGwei": "0.1",
         "fee": {
           "raw": "2100000000000",
           "formatted": "0.0000021",
+          "symbol": "tBNB"
+        },
+        "broadcast": "accepted",
+        "polls": 1,
+        "pollErrors": 0,
+        "receiptTimeoutMs": 240000
+      }
+    },
+    {
+      "id": "testnet-wbnb-wrap",
+      "title": "Contract write: local signing of WBNB.deposit() (0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd) for a small tBNB amount, then the Deposit event and WBNB balance delta are verified, all over the mixnet.",
+      "chain": "BSC testnet (97)",
+      "destination": "https://data-seed-prebsc-2-s1.bnbchain.org:8545",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_getTransactionCount",
+        "eth_gasPrice",
+        "eth_estimateGas",
+        "eth_getBalance",
+        "eth_call:WBNB.balanceOf",
+        "eth_sendRawTransaction",
+        "eth_getTransactionReceipt",
+        "eth_getTransactionByHash"
+      ],
+      "steps": [
+        "Preflight batch: chain id, nonce, gas price, gas estimate, tBNB and WBNB balance",
+        "Sign WBNB.deposit() locally (legacy tx, chain 97)",
+        "Broadcast raw transaction over mixnet",
+        "Poll receipt until confirmed and verify the Deposit event",
+        "Read WBNB balance again and compute the delta"
+      ],
+      "measured": true,
+      "direct": {
+        "ok": true,
+        "runs": 5,
+        "successes": 5,
+        "samples": [
+          953,
+          949,
+          956,
+          951,
+          4463
+        ],
+        "median": 953,
+        "min": 949,
+        "max": 4463
+      },
+      "mixnet": {
+        "ok": true,
+        "runs": 5,
+        "successes": 5,
+        "samples": [
+          5345,
+          6154,
+          5708,
+          5622,
+          6238
+        ],
+        "median": 5708,
+        "min": 5345,
+        "max": 6238
+      },
+      "overhead": {
+        "addedMs": 4755,
+        "ratio": 5.989506820566632
+      },
+      "latestResult": {
+        "flowId": "testnet-wbnb-wrap",
+        "route": "mixnet",
+        "chain": "BNB Smart Chain Testnet",
+        "chainId": 97,
+        "status": "success",
+        "transactionHash": "0xe77aafb00f967e0f59b77bdb183bd45bcdb6a1171d75b9cab1cb7ffe0899ef7c",
+        "explorerUrl": "https://testnet.bscscan.com/tx/0xe77aafb00f967e0f59b77bdb183bd45bcdb6a1171d75b9cab1cb7ffe0899ef7c",
+        "blockNumber": "149030065",
+        "from": "0x8EE2aD4cd8D85Cbe793cE91E0744B9EB5899EeE0",
+        "contract": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd",
+        "method": "deposit()",
+        "value": {
+          "raw": "10000000000000",
+          "formatted": "0.00001",
+          "symbol": "tBNB"
+        },
+        "wbnbBefore": {
+          "raw": "90000000000000",
+          "formatted": "0.00009",
+          "symbol": "WBNB"
+        },
+        "wbnbAfter": {
+          "raw": "100000000000000",
+          "formatted": "0.0001",
+          "symbol": "WBNB"
+        },
+        "wbnbDelta": {
+          "raw": "10000000000000",
+          "formatted": "0.00001",
+          "symbol": "WBNB"
+        },
+        "depositEventVerified": true,
+        "nonce": 31,
+        "gasUsed": "27938",
+        "effectiveGasPriceWei": "100000000",
+        "effectiveGasPriceGwei": "0.1",
+        "fee": {
+          "raw": "2793800000000",
+          "formatted": "0.0000027938",
           "symbol": "tBNB"
         },
         "broadcast": "accepted",
@@ -461,14 +716,33 @@
       "id": "agent-quote",
       "kind": "user-flow",
       "route": "mixnet",
-      "destination": "https://bsc-dataseed.bnbchain.org",
+      "destination": "https://bsc-dataseed.bnbchain.org, https://coins.llama.fi",
       "chain": "BSC mainnet (56)",
-      "summary": "Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price.",
+      "summary": "Agent pre-trade brief: WBNB/USDT and WBNB/CAKE PancakeSwap V2 quotes plus gas price, with the DeFiLlama BNB/USD spot price.",
       "rpcMethods": [
         "eth_blockNumber",
         "eth_gasPrice",
         "eth_call:PancakeRouter.getAmountsOut(BNB->USDT)",
-        "eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)"
+        "eth_call:PancakeRouter.getAmountsOut(BNB->CAKE)",
+        "GET coins.llama.fi/prices/current/coingecko:binancecoin"
+      ],
+      "steps": [
+        "Single JSON-RPC batch over one mixnet HTTPS request",
+        "DeFiLlama BNB/USD price API over a parallel mixnet HTTPS request"
+      ]
+    },
+    {
+      "id": "opbnb-sync",
+      "kind": "user-flow",
+      "route": "mixnet",
+      "destination": "https://opbnb-mainnet-rpc.bnbchain.org",
+      "chain": "opBNB mainnet (204)",
+      "summary": "opBNB L2 balance sync: chain check, block, gas price and one Multicall3 call for BNB and predeploy WBNB (0x4200000000000000000000000000000000000006).",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_blockNumber",
+        "eth_gasPrice",
+        "eth_call:Multicall3(0xcA11bde05977b3631167028862bE2a173976CA11).aggregate3[getEthBalance, WBNB.balanceOf]"
       ],
       "steps": [
         "Single JSON-RPC batch over one mixnet HTTPS request"
@@ -496,6 +770,32 @@
         "Sign locally (legacy tx, chain 97)",
         "Broadcast raw transaction over mixnet",
         "Poll receipt + transaction over mixnet until confirmed"
+      ]
+    },
+    {
+      "id": "testnet-wbnb-wrap",
+      "kind": "user-flow",
+      "route": "mixnet",
+      "destination": "https://data-seed-prebsc-2-s1.bnbchain.org:8545",
+      "chain": "BSC testnet (97)",
+      "summary": "Contract write: local signing of WBNB.deposit() (0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd) for a small tBNB amount, then the Deposit event and WBNB balance delta are verified, all over the mixnet.",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_getTransactionCount",
+        "eth_gasPrice",
+        "eth_estimateGas",
+        "eth_getBalance",
+        "eth_call:WBNB.balanceOf",
+        "eth_sendRawTransaction",
+        "eth_getTransactionReceipt",
+        "eth_getTransactionByHash"
+      ],
+      "steps": [
+        "Preflight batch: chain id, nonce, gas price, gas estimate, tBNB and WBNB balance",
+        "Sign WBNB.deposit() locally (legacy tx, chain 97)",
+        "Broadcast raw transaction over mixnet",
+        "Poll receipt until confirmed and verify the Deposit event",
+        "Read WBNB balance again and compute the delta"
       ]
     },
     {
@@ -557,11 +857,50 @@
       "id": "browser-user-flows",
       "kind": "website",
       "route": "mixnet",
-      "destination": "https://bsc-dataseed.bnbchain.org",
-      "chain": "BSC mainnet (56)",
-      "summary": "Browser mode: balance-sync and agent-quote run in the visitor's browser through a Nym client in a Web Worker, so the RPC provider sees a Nym exit instead of the visitor.",
+      "destination": "https://bsc-dataseed.bnbchain.org, https://opbnb-mainnet-rpc.bnbchain.org, https://coins.llama.fi",
+      "chain": "BSC mainnet (56), opBNB mainnet (204)",
+      "summary": "Browser mode: balance-sync, agent-quote and opbnb-sync run in the visitor's browser through a Nym client in a Web Worker, so the RPC and API providers see a Nym exit instead of the visitor.",
       "rpcMethods": [
-        "same as balance-sync and agent-quote"
+        "same as balance-sync, agent-quote and opbnb-sync"
+      ]
+    },
+    {
+      "id": "wallet-testnet",
+      "kind": "website",
+      "route": "mixnet",
+      "destination": "https://data-seed-prebsc-2-s1.bnbchain.org:8545",
+      "chain": "BSC testnet (97)",
+      "summary": "The browser wallet reads tBNB, checks fees, signs in the tab after review and verifies the transaction receipt over Nym.",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_blockNumber",
+        "eth_getBalance",
+        "same as testnet-transfer"
+      ]
+    },
+    {
+      "id": "chrome-extension-wallet",
+      "kind": "website",
+      "route": "mixnet",
+      "destination": "https://data-seed-prebsc-2-s1.bnbchain.org:8545",
+      "chain": "BSC testnet (97)",
+      "summary": "Chrome MV3 extension: an EIP-6963 provider for dApps whose balance reads and approved testnet transfers run through a Nym client in an offscreen document.",
+      "rpcMethods": [
+        "eth_chainId",
+        "eth_getBalance",
+        "same as testnet-transfer"
+      ]
+    },
+    {
+      "id": "tri-transport-checks",
+      "kind": "benchmark",
+      "route": "mixnet",
+      "destination": "mix-dns: bsc-dataseed.bnbchain.org, opbnb-mainnet-rpc.bnbchain.org; mix-websocket: wss://bsc-rpc.publicnode.com",
+      "chain": "BSC mainnet (56), opBNB mainnet (204)",
+      "summary": "Benchmark and CLI only: hostname resolution through mix-dns, and an eth_subscribe newHeads stream through mix-websocket that must deliver live BSC blocks.",
+      "rpcMethods": [
+        "eth_subscribe:newHeads",
+        "eth_unsubscribe"
       ]
     },
     {
@@ -570,7 +909,7 @@
       "route": "mixnet",
       "destination": "https://bsc-dataseed.bnbchain.org",
       "chain": "BSC mainnet (56)",
-      "summary": "Browser mode: an eth_chainId request through the mixnet every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.",
+      "summary": "Browser mode: an eth_chainId request through the mixnet right after connecting, to reject a route whose exit does not answer, then every 30 seconds while the tab is visible, for up to 10 minutes after the last use, so the tunnel does not stall between runs.",
       "rpcMethods": [
         "eth_chainId"
       ]
@@ -593,6 +932,24 @@
       "reason": "Same as nym-topology-bootstrap and nym-entry-gateway, from the browser. The page CSP allows only these besides this site; the worker shim refuses any other HTTPS."
     },
     {
+      "id": "wallet-ohttp",
+      "kind": "website",
+      "route": "clearnet",
+      "destination": "Configured OHTTP relay and fixed gateway",
+      "chain": "BSC testnet (97)",
+      "summary": "Relay builds only. Encrypted testnet balance requests go to a relay. The gateway uses Nym for BSC.",
+      "reason": "A preconnected gateway avoids browser startup. The relay sees the client IP, the gateway sees the address. Independent operators are required for separation."
+    },
+    {
+      "id": "nym-directory-exit-check",
+      "kind": "nym-control",
+      "route": "clearnet",
+      "destination": "https://validator.nymtech.net",
+      "chain": null,
+      "summary": "The optional Compare IPs button on the dashboard asks this site’s /api/exit-node to match the Nym exit IP against the public Nym directory.",
+      "reason": "Wallet and agent flows never call this endpoint. The server caches the directory for 5 minutes and matches the exit IP locally. The benchmark checks the directory after the measured flows."
+    },
+    {
       "id": "browser-client-ip",
       "kind": "website",
       "route": "clearnet",
@@ -612,10 +969,10 @@
     }
   ],
   "browserMode": {
-    "evidenceFile": "browser-2026-12-16T06-11-15-586Z.json",
+    "evidenceFile": "browser-2026-12-17T16-17-32-808Z.json",
     "collectedAt": {
-      "startedAt": "2026-12-16T06:11:15.586Z",
-      "finishedAt": "2026-12-16T06:12:26.803Z"
+      "startedAt": "2026-12-17T16:17:32.808Z",
+      "finishedAt": "2026-12-17T16:18:17.071Z"
     },
     "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
     "checks": {
@@ -625,40 +982,57 @@
       "probesBlocked": true,
       "noDirectRpcOnWire": true
     },
-    "setupMs": 31133,
+    "setupMs": 14102,
     "flows": {
       "balance-sync": [
         {
           "ok": true,
-          "wallMs": 5576,
-          "mixnetMs": 5573
+          "wallMs": 671,
+          "mixnetMs": 664
         },
         {
           "ok": true,
-          "wallMs": 572,
-          "mixnetMs": 571
+          "wallMs": 1484,
+          "mixnetMs": 1482
         },
         {
           "ok": true,
-          "wallMs": 1015,
-          "mixnetMs": 1014
+          "wallMs": 696,
+          "mixnetMs": 689
         }
       ],
       "agent-quote": [
         {
           "ok": true,
-          "wallMs": 1451,
-          "mixnetMs": 1451
+          "wallMs": 4901,
+          "mixnetMs": 5707
         },
         {
           "ok": true,
-          "wallMs": 1413,
-          "mixnetMs": 1413
+          "wallMs": 874,
+          "mixnetMs": 1591
         },
         {
           "ok": true,
-          "wallMs": 1719,
-          "mixnetMs": 1717
+          "wallMs": 1831,
+          "mixnetMs": 2591
+        }
+      ],
+      "opbnb-sync": [
+        {
+          "ok": true,
+          "wallMs": 6195,
+          "mixnetMs": 6193
+        },
+        {
+          "ok": true,
+          "wallMs": 1560,
+          "mixnetMs": 1560
+        },
+        {
+          "ok": true,
+          "wallMs": 1620,
+          "mixnetMs": 1619
         }
       ]
     },
@@ -690,11 +1064,11 @@
         "kind": "http",
         "host": "validator.nymtech.net",
         "outcome": "status 200",
-        "count": 7
+        "count": 8
       },
       {
         "kind": "websocket",
-        "host": "silentrelay11.testnet25.capetown:9001",
+        "host": "nym-exit.ca07.bhsysmx.st:9001",
         "outcome": "opened",
         "count": 2
       },
@@ -731,6 +1105,14 @@
         "detail": "Guard refused; browser policy refused the raw API too."
       },
       {
+        "api": "WebSocket (Trojan :9001)",
+        "target": "evil-gateway.example:9001",
+        "blocked": true,
+        "guard": true,
+        "csp": true,
+        "detail": "Guard refused; browser policy refused the raw API too."
+      },
+      {
         "api": "EventSource",
         "target": "bsc-dataseed.bnbchain.org",
         "blocked": true,
@@ -746,6 +1128,8 @@
         "csp": true,
         "detail": "Guard refused; browser policy refused the raw API too."
       }
-    ]
+    ],
+    "pinnedGatewayCount": 1364,
+    "workerBlockedCount": 0
   }
 }

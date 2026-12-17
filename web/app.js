@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat('en-US');
-const FLOW_ORDER = ['balance-sync', 'agent-quote', 'testnet-transfer'];
+const FLOW_ORDER = ['balance-sync', 'opbnb-sync', 'agent-quote', 'testnet-transfer', 'testnet-wbnb-wrap'];
 const KIND_LABEL = {
   'user-flow': ['User flows', 'Mixnet only, no fallback'],
   'nym-control': ['Nym connections', 'Network discovery and tunnel access'],
@@ -83,6 +83,17 @@ function resultRows(result) {
       ['Nonce', nf.format(result.nonce)],
     ];
   }
+  if (result.flowId === 'opbnb-sync') {
+    return [
+      ['Chain', 'opBNB Mainnet (204)'],
+      ['Address', shortHex(result.address, 8, 6), true],
+      ['Block', nf.format(Number(result.blockNumber))],
+      ['BNB', decimal(result.native.formatted)],
+      ['WBNB', decimal(result.wbnb.formatted)],
+      ['Gas price', `${decimal(result.gasPriceGwei, 9)} gwei`],
+      ['Multicall3', result.multicall3Verified ? 'Verified' : 'Unverified'],
+    ];
+  }
   if (result.flowId === 'agent-quote') {
     return [
       ['Block', nf.format(Number(result.blockNumber))],
@@ -92,6 +103,18 @@ function resultRows(result) {
         `${decimal(q.amountOutFormatted, 4)} ${q.tokenOut.symbol}`,
       ]),
       ['Router', 'PancakeSwap V2'],
+      ...(result.spotPriceUsd ? [['DeFiLlama BNB/USD', `$${decimal(result.spotPriceUsd.priceUsd, 2)}`]] : []),
+    ];
+  }
+  if (result.flowId === 'testnet-wbnb-wrap') {
+    return [
+      ['Status', result.status === 'success' ? 'Confirmed' : result.status],
+      ['BscScan', txLink(result), true],
+      ['Block', nf.format(Number(result.blockNumber))],
+      ['Wrapped', `${result.value.formatted} ${result.value.symbol}`],
+      ['WBNB delta', `+${decimal(result.wbnbDelta.formatted, 6)} WBNB`],
+      ['Deposit event', result.depositEventVerified ? 'Verified' : 'Missing'],
+      ['Fee', `${result.fee.formatted} ${result.fee.symbol}`],
     ];
   }
   if (result.flowId === 'testnet-transfer') {
@@ -173,6 +196,13 @@ function verdict(pass, text) {
   return node;
 }
 
+function exitNodeInfo(match) {
+  if (!match?.matched) return null;
+  return el('p', { class: 'exit-node' },
+    el('strong', { text: `Verified Nym Node #${match.nodeId}` }),
+    match.location, el('span', { text: `Ed25519 ${shortHex(match.ed25519Key, 8, 6)}` }));
+}
+
 function renderIp() {
   const { echo } = report;
   const row = (path, label, data) => el('div', { class: `ip-row ${path}` },
@@ -187,6 +217,8 @@ function renderIp() {
     compared ? verdict(echo.different, echo.different ? 'Source IPs differed' : 'Source IPs matched')
       : verdict(false, 'Comparison unavailable'),
   );
+  const node = exitNodeInfo(echo.exitNodeMatch);
+  if (node) $('ip-compare').append(node);
   $('ip-note').textContent = 'The benchmark compares real IPs before replacing them with example ranges for publication. Times measure the echo requests.';
 }
 
@@ -201,6 +233,13 @@ function renderBypass() {
     ].map(([label, value, ok]) => el('div', {},
       el('dt', { text: label }), el('dd', { class: ok ? '' : 'failed', text: value }))),
   );
+  const nc = bypass.negativeControl;
+  const control = $('negative-control');
+  control.hidden = !nc;
+  if (nc) {
+    control.replaceChildren('Negative control ', verdict(nc.passed,
+      nc.passed ? `PASS — caught raw TCP to ${nc.target}` : nc.status ?? 'FAIL'));
+  }
   $('attempts-summary').closest('details').hidden = false;
   $('attempts-summary').textContent = `Inspect ${bypass.attempts.length} bypass tests`;
   $('attempts-list').replaceChildren(...bypass.attempts.map((a) => el('li', {},
@@ -209,9 +248,10 @@ function renderBypass() {
 }
 
 function renderOutputs() {
-  $('recorded-outputs').replaceChildren(...FLOW_ORDER.map((id) => {
-    const flow = report.flows.find((f) => f.id === id);
-    if (!flow?.latestResult) return el('div', { class: 'output' }, el('h4', { text: id }), el('p', { class: 'fine', text: 'Not measured.' }));
+  const flows = FLOW_ORDER.map((id) => report.flows.find((f) => f.id === id)).filter(Boolean);
+  $('recorded-outputs').replaceChildren(...flows.map((flow) => {
+    const { id } = flow;
+    if (!flow.latestResult) return el('div', { class: 'output' }, el('h4', { text: id }), el('p', { class: 'fine', text: 'Not measured.' }));
     return el('div', { class: 'output' }, el('h4', { text: id }),
       el('p', { class: 'output-chain', text: flow.chain }), dl(resultRows(flow.latestResult)));
   }));
@@ -364,7 +404,7 @@ function syncFields() {
     $('status-source').textContent = 'Checking the server tunnel…';
     pollStatus();
   }
-  for (const field of form.querySelectorAll('.field[data-flow]')) field.hidden = field.dataset.flow !== flow;
+  for (const field of form.querySelectorAll('.field[data-flow]')) field.hidden = !field.dataset.flow.split(' ').includes(flow);
   showError(null);
   updateRunAvailability();
   renderPreview();
@@ -582,9 +622,10 @@ async function getBrowserClient(progress) {
 function showDirectHosts() {
   const foot = $('board-foot');
   try {
-    const { directHosts } = browserClient.getBrowserEvidence();
+    const { directHosts, pinnedGatewayCount } = browserClient.getBrowserEvidence();
     foot.append(el('p', { class: 'direct-hosts' }, 'Direct connections from this page',
       el('span', { text: directHosts.join(', ') || 'None recorded' })));
+    if (pinnedGatewayCount > 0) foot.append(el('p', { text: `${pinnedGatewayCount} registered Nym gateway hosts pinned` }));
   } catch {
     foot.append(el('p', { text: 'Direct connection evidence unavailable.' }));
   }
@@ -601,17 +642,17 @@ function probeTable(probes) {
       layers ? [cell(p.guard), cell(p.csp)] : cell(p.blocked)))));
 }
 
-function ipComparison({ siteSees, mixnetExit }) {
+function ipComparison({ siteSees, mixnetExit, exitNode }) {
   const different = siteSees !== mixnetExit;
   const status = siteSees && mixnetExit
     ? verdict(different, different ? 'IPs differ' : 'IPs match')
     : verdict(false, 'Comparison unavailable. Try again.');
   return el('div', { class: 'ip-check' },
     dl([
-      ['This site sees', siteSees ?? 'Unavailable', true],
-      ['BNB RPC would see', mixnetExit ?? 'Unavailable', true],
+      ['This site sees', siteSees ? 'Redacted' : 'Unavailable', true],
+      ['BNB RPC would see', mixnetExit && !different ? 'Redacted' : mixnetExit ?? 'Unavailable', true],
     ], 'result-grid'),
-    status);
+    status, exitNodeInfo(exitNode));
 }
 
 async function runCheck(event) {
@@ -645,7 +686,7 @@ async function run(event) {
   if (running || runButton.disabled) return;
   const flow = selectedFlow();
   const input = {};
-  if (flow === 'balance-sync') {
+  if (flow === 'balance-sync' || flow === 'opbnb-sync') {
     const address = $('run-address').value.trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return showError('Enter a 0x address with 40 hex characters.', 'run-address');
     input.address = address;

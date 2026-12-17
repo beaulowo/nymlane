@@ -7,19 +7,24 @@
  *   1. The server's Content-Security-Policy: no HTTPS to any BNB host from page or worker.
  *   2. After setup the page narrows its own connect-src to 'self'.
  *   3. A page guard that refuses cross-origin fetch, XHR, WebSocket, EventSource, sendBeacon.
- *   4. A shim inside the worker that records every connection it opens and refuses HTTP(S)
- *      outside the Nym API.
+ *   4. A shim inside the worker that records every connection it opens, refuses HTTP(S)
+ *      outside the Nym API and refuses WebSockets to anything but a registered Nym entry
+ *      gateway.
  */
 import { getTunnelState, mixFetch } from '@nymproject/mix-fetch';
 import { runAgentQuote } from '../bnb/flows/agent-quote.js';
 import { runBalanceSync } from '../bnb/flows/balance-sync.js';
+import { runOpbnbSync } from '../bnb/flows/opbnb-sync.js';
 import { runTestnetBalance } from '../bnb/flows/testnet-balance.js';
 import { runTestnetTransfer, type TestnetTransferInput } from '../bnb/flows/testnet-transfer.js';
 import { isAddress, zeroAddress } from 'viem';
-import { BSC_MAINNET, BSC_TESTNET } from '../bnb/chains.js';
+import { BSC_MAINNET, BSC_TESTNET, CHAINS_BY_KEY, type ChainKey } from '../bnb/chains.js';
 import { validateAmount } from '../bnb/inputs.js';
+import { BnbRpcClient } from '../bnb/rpc.js';
 import { MixTransport } from '../core/mix-transport.js';
+import type { NymExitNodeMatch } from '../core/nym-directory.js';
 import type { EgressEvent, FlowProgressEvent } from '../core/types.js';
+import { assertAllowedSdkRpcMethod } from '../sdk/protocol.js';
 import { installPageGuard, tightenPagePolicy, type PageGuard } from './page-guard.js';
 import { PAGE_LOCKDOWN_CSP } from './policy.js';
 import { workerShimSource, type WorkerEgressRecord } from './worker-shim.js';
@@ -62,6 +67,8 @@ const EXIT_CHECK_MS = 25_000;
 /** Shown to the visitor and matched by the dashboard to reconnect through a new route. */
 export const EXIT_UNRESPONSIVE = 'The Nym exit on this route is not responding.';
 const PROBE_WSS = 'wss://bsc-rpc.publicnode.com';
+/** Not a Nym node, on the gateway port: only the worker's gateway allowlist stops it there. */
+const PROBE_TROJAN_WSS = 'wss://evil-gateway.example:9001';
 // An idle tunnel stalls after 2-3 minutes (measured on the server), so it is kept warm
 // for a while after each use. The WASM cannot reconnect without a page reload.
 const KEEPALIVE_MS = 30_000;
@@ -73,6 +80,7 @@ const channelName = `nymlane-egress-${crypto.randomUUID()}`;
 const workerRecords: WorkerEgressRecord[] = [];
 const cspViolations: CspViolation[] = [];
 const refusedHosts = new Set<string>();
+let pinnedGatewayCount = 0;
 let guard: PageGuard | null = null;
 let transport: MixTransport | null = null;
 let starting: Promise<{ setupMs: number; gatewayHost: string | null }> | null = null;
@@ -84,6 +92,11 @@ let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
 function ensureGuard(): PageGuard {
   if (guard) return guard;
   new BroadcastChannel(channelName).onmessage = (ev: MessageEvent<WorkerEgressRecord>) => {
+    // The directory record reports the gateway allowlist; its fetch is recorded on its own.
+    if (ev.data.api === 'worker.directory') {
+      pinnedGatewayCount = ev.data.pinnedHosts ?? 0;
+      return;
+    }
     workerRecords.push(ev.data);
   };
   document.addEventListener('securitypolicyviolation', (ev) => {
@@ -132,7 +145,7 @@ function armWorkerShim(): () => void {
   URL.createObjectURL = (obj: Blob | MediaSource) => {
     if (!done && obj instanceof Blob && obj.type === 'application/javascript') {
       done = true;
-      return native.call(URL, new Blob([workerShimSource(channelName, { prefetch: true }), obj], { type: obj.type }));
+      return native.call(URL, new Blob([workerShimSource(channelName, { prefetch: true, pinGateways: true }), obj], { type: obj.type }));
     }
     return native.call(URL, obj);
   };
@@ -194,7 +207,7 @@ async function sweepClientStores(): Promise<void> {
 }
 
 function gatewayHost(): string | null {
-  return workerRecords.find((r) => r.api === 'worker.WebSocket')?.host ?? null;
+  return workerRecords.find((r) => r.api === 'worker.WebSocket' && r.allowed)?.host ?? null;
 }
 
 export function startBrowserRuntime(opts: { onPhase?: (phase: Phase, detail?: string) => void; verifyWithBalance?: boolean } = {}) {
@@ -290,7 +303,7 @@ async function assertTunnelUsable(): Promise<void> {
 }
 
 export async function runBrowserFlow(
-  flow: 'balance-sync' | 'agent-quote' | 'testnet-balance' | 'testnet-transfer',
+  flow: 'balance-sync' | 'agent-quote' | 'opbnb-sync' | 'testnet-balance' | 'testnet-transfer',
   input: { address?: string; amount?: string; transfer?: TestnetTransferInput },
   onEvent: (e: RunEvent) => void,
 ): Promise<void> {
@@ -357,6 +370,10 @@ export async function runBrowserFlow(
       result = await runBalanceSync({ address: address as `0x${string}` }, { transport: view, progress });
     } else if (flow === 'agent-quote') {
       result = await runAgentQuote({ amountBnb: validateAmount(input.amount ?? '1') }, { transport: view, progress });
+    } else if (flow === 'opbnb-sync') {
+      const address = (input.address ?? '').trim();
+      if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error('Enter a 0x address with 40 hex characters.');
+      result = await runOpbnbSync({ address: address as `0x${string}` }, { transport: view, progress });
     } else {
       if (flow === 'testnet-balance') {
         if (!input.address || !isAddress(input.address)) throw new Error('Invalid address.');
@@ -380,6 +397,38 @@ export async function runBrowserFlow(
     emit({ type: 'error', message: error instanceof Error ? error.message : String(error), summary: summarize() });
   } finally {
     busy = false;
+    lastUseAt = Date.now();
+  }
+}
+
+/**
+ * One JSON-RPC call through this tab's mixnet route. Only the SDK's allowlisted methods
+ * are sent, there is no retry and no clearnet fallback: a failed route is an error.
+ */
+export async function requestBrowserRpc<T = unknown>({ chain = 'bsc', method, params }: {
+  chain?: ChainKey;
+  method: string;
+  params?: readonly unknown[];
+}): Promise<T> {
+  if (typeof chain !== 'string' || !Object.prototype.hasOwnProperty.call(CHAINS_BY_KEY, chain)) {
+    throw new Error(`Unsupported RPC chain: ${String(chain)}`);
+  }
+  assertAllowedSdkRpcMethod(method);
+  if (params !== undefined && !Array.isArray(params)) throw new Error(`RPC method ${method} requires array params`);
+  await startBrowserRuntime();
+  await assertTunnelUsable();
+  const workerBlockedBefore = workerRecords.filter((r) => !r.allowed).length;
+  const cspBefore = cspViolations.length;
+  const guardBefore = guard?.blocked.length ?? 0;
+  try {
+    const rpc = new BnbRpcClient({ transport: transport!, chain: CHAINS_BY_KEY[chain], flowId: `browser-rpc:${chain}` });
+    const result = await rpc.call<T>(method, params ?? [], `rpc:${chain}:${method}`);
+    if (workerRecords.filter((r) => !r.allowed).length > workerBlockedBefore || cspViolations.length > cspBefore ||
+        (guard?.blocked.length ?? 0) > guardBefore) {
+      throw new Error('A connection outside the mixnet was attempted during this request.');
+    }
+    return result;
+  } finally {
     lastUseAt = Date.now();
   }
 }
@@ -410,9 +459,11 @@ export function getBrowserEvidence() {
   return {
     ready,
     gatewayHost: gatewayHost(),
+    pinnedGatewayCount,
     tunnelHosts: [...new Set(workerRecords.filter((r) => r.allowed && r.host).map((r) => r.host))],
     directHosts: [...hosts],
     workerConnections: workerRecords.map((r) => ({ ...r })),
+    workerBlocked: workerRecords.filter((r) => !r.allowed).map((r) => ({ ...r })),
     cspViolations: cspViolations.map((v) => ({ ...v })),
     blockedAttempts: (guard?.blocked ?? []).map((b) => ({ ...b })),
   };
@@ -456,6 +507,12 @@ export async function runBypassProbes(): Promise<ProbeResult[]> {
       },
     },
     { api: 'WebSocket', target: PROBE_WSS, guarded: () => new WebSocket(PROBE_WSS), raw: () => new n.WebSocket(PROBE_WSS) },
+    {
+      api: 'WebSocket (Trojan :9001)',
+      target: PROBE_TROJAN_WSS,
+      guarded: () => new WebSocket(PROBE_TROJAN_WSS),
+      raw: () => new n.WebSocket(PROBE_TROJAN_WSS),
+    },
     { api: 'EventSource', target: PROBE_HTTPS, guarded: () => new EventSource(PROBE_HTTPS), raw: () => new n.EventSource(PROBE_HTTPS) },
     { api: 'sendBeacon', target: PROBE_HTTPS, guarded: () => navigator.sendBeacon(PROBE_HTTPS, body), raw: () => n.sendBeacon(PROBE_HTTPS, body) },
   ];
@@ -491,14 +548,22 @@ export async function runBypassProbes(): Promise<ProbeResult[]> {
 
 /**
  * Compares the address this site sees for the visitor with the address a server sees
- * when the visitor's browser reaches it through the mixnet.
+ * when the visitor's browser reaches it through the mixnet, then asks this site whether
+ * that exit address belongs to a registered Nym node.
  */
-export async function checkExitIp(): Promise<{ siteSees: string | null; mixnetExit: string | null; durationMs: number }> {
+export async function checkExitIp(): Promise<{
+  siteSees: string | null;
+  mixnetExit: string | null;
+  durationMs: number;
+  exitNode: NymExitNodeMatch | null;
+}> {
   await startBrowserRuntime();
   const site = await fetch('/api/client-ip', { cache: 'no-store' })
     .then((r) => r.json() as Promise<{ ip: string | null }>)
     .catch(() => ({ ip: null }));
   const t0 = performance.now();
+  let exit: string | null;
+  let durationMs: number;
   busy = true;
   try {
     const res = await transport!.request(
@@ -506,10 +571,18 @@ export async function checkExitIp(): Promise<{ siteSees: string | null; mixnetEx
       { method: 'GET', timeoutMs: 45_000 },
       { flowId: 'browser-exit-ip-echo', step: 'ip-echo' },
     );
-    const exit = (JSON.parse(res.bodyText) as { ip?: string }).ip ?? null;
-    return { siteSees: site.ip, mixnetExit: exit, durationMs: Math.round(performance.now() - t0) };
+    exit = (JSON.parse(res.bodyText) as { ip?: string }).ip ?? null;
+    durationMs = Math.round(performance.now() - t0);
   } finally {
     busy = false;
     lastUseAt = Date.now();
   }
+  // Best effort: a static host or the extension has no such endpoint.
+  const exitNode = exit
+    ? await fetch(`/api/exit-node?ip=${encodeURIComponent(exit)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<unknown>) : null))
+      .then((j) => (j && typeof j === 'object' ? (j as NymExitNodeMatch) : null))
+      .catch(() => null)
+    : null;
+  return { siteSees: site.ip, mixnetExit: exit, durationMs, exitNode };
 }

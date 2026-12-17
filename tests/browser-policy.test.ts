@@ -1,6 +1,6 @@
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { BSC_MAINNET, BSC_TESTNET } from '../src/bnb/chains.js';
+import { BSC_MAINNET, BSC_TESTNET, DEFILLAMA_BNB_PRICE_URL, OPBNB_MAINNET } from '../src/bnb/chains.js';
 import { dashboardCsp, PAGE_LOCKDOWN_CSP } from '../src/browser/policy.js';
 import { workerShimSource } from '../src/browser/worker-shim.js';
 
@@ -10,9 +10,9 @@ function directive(policy: string, name: string): string[] {
 }
 
 describe('dashboard CSP', () => {
-  it('never lets the page or the mixnet worker reach a BNB RPC host over HTTPS', () => {
+  it('never lets the page or the mixnet worker reach a BNB RPC or price host over HTTPS', () => {
     const connect = directive(dashboardCsp(), 'connect-src');
-    for (const rpc of [BSC_MAINNET.rpcUrl, BSC_TESTNET.rpcUrl]) {
+    for (const rpc of [BSC_MAINNET.rpcUrl, BSC_TESTNET.rpcUrl, OPBNB_MAINNET.rpcUrl, DEFILLAMA_BNB_PRICE_URL]) {
       const origin = new URL(rpc).origin;
       expect(connect).not.toContain(origin);
     }
@@ -31,7 +31,7 @@ describe('dashboard CSP', () => {
 });
 
 describe('worker shim', () => {
-  function load() {
+  function load(opts?: Parameters<typeof workerShimSource>[1]) {
     const posted: Array<{ api: string; host: string; allowed: boolean }> = [];
     const fetched: string[] = [];
     const sockets: string[] = [];
@@ -52,7 +52,7 @@ describe('worker shim', () => {
         posted.push(msg);
       }
     }
-    vm.runInNewContext(workerShimSource('test'), { self, BroadcastChannel, URL, Promise, Proxy, Reflect, TypeError, String, Date });
+    vm.runInNewContext(workerShimSource('test', opts), { self, BroadcastChannel, URL, Promise, Proxy, Reflect, TypeError, String, Date });
     return { self, posted, fetched, sockets };
   }
 
@@ -70,8 +70,20 @@ describe('worker shim', () => {
     expect(w.posted[0]).toMatchObject({ host: 'bsc-dataseed.bnbchain.org', allowed: false });
   });
 
-  it('records gateway WebSockets', () => {
-    const w = load();
+  it('opens WebSockets only to a pinned Nym entry gateway', () => {
+    const w = load({ pinnedHosts: { 'gateway.example': [9001] } });
+    const Ws = w.self.WebSocket as new (u: string) => unknown;
+    new Ws('wss://gateway.example:9001/');
+    expect(w.sockets).toEqual(['wss://gateway.example:9001/']);
+    expect(w.posted[0]).toMatchObject({ api: 'worker.WebSocket', host: 'gateway.example', allowed: true });
+
+    expect(() => new Ws('wss://unregistered.example:9001/')).toThrow(/not a registered Nym entry gateway/);
+    expect(w.sockets).toHaveLength(1);
+    expect(w.posted[1]).toMatchObject({ api: 'worker.WebSocket', host: 'unregistered.example', allowed: false });
+  });
+
+  it('only records WebSockets when pinning is off', () => {
+    const w = load({ pinGateways: false });
     new (w.self.WebSocket as new (u: string) => unknown)('wss://gateway.example:9001/');
     expect(w.sockets).toEqual(['wss://gateway.example:9001/']);
     expect(w.posted[0]).toMatchObject({ api: 'worker.WebSocket', host: 'gateway.example', allowed: true });

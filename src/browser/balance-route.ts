@@ -1,4 +1,4 @@
-import type { Address } from 'viem';
+import { custom, type Address } from 'viem';
 import type { createBrowserNymlane, RunEvent } from './sdk.js';
 import { walletRoute } from './wallet-route.js';
 
@@ -46,10 +46,15 @@ export function balanceRoute(onEvent: (event: RunEvent) => void, history: object
     compareIp: async () => (await direct()).compareIp(),
     testGuard: async () => (await direct()).testGuard(),
     sendTestnet: async transfer => (await direct()).sendTestnet(transfer),
+    getOpbnbBalance: async address => (await direct()).getOpbnbBalance(address),
+    request: async <T,>(args: Parameters<Client['request']>[0]) => (await direct()).request<T>(args),
+    viemTransport: (chain = 'bsc') => custom({
+      request: async ({ method, params }) => (await direct()).request({ chain, method, params }),
+    }, { key: 'nymlane-browser-' + chain, name: 'Nymlane Browser Mixnet (' + chain + ')', retryCount: 0 }),
     evidence() {
       const info = browser?.evidence() ?? {
         ready: false, gatewayHost: null, directHosts: [], tunnelHosts: [],
-        workerConnections: [], cspViolations: [], blockedAttempts: [],
+        workerConnections: [], pinnedGatewayCount: 0, workerBlocked: [], cspViolations: [], blockedAttempts: [],
       };
       if (usedRelay) info.directHosts = [...new Set([...info.directHosts, host])];
       return info;

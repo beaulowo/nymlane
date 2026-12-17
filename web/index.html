@@ -131,6 +131,7 @@
           </header>
           <div id="load-error" class="load-error" role="alert" hidden></div>
           <dl class="bypass-figures" id="bypass-figures"></dl>
+          <p id="negative-control" hidden></p>
           <div class="proof-footer">
             <details class="attempts" hidden>
               <summary id="attempts-summary">Bypass tests</summary>
@@ -202,6 +203,17 @@
               </label>
 
               <label class="flow-option">
+                <input type="radio" name="flow" value="opbnb-sync">
+                <span class="flow-option-body">
+                  <span class="flow-option-top">
+                    <code>opbnb-sync</code>
+                    <span class="chain-tag">opBNB Mainnet 204</span>
+                  </span>
+                  <span class="flow-option-desc">Read BNB, WBNB and the gas price via Multicall3.</span>
+                </span>
+              </label>
+
+              <label class="flow-option">
                 <input type="radio" name="flow" value="agent-quote">
                 <span class="flow-option-body">
                   <span class="flow-option-top">
@@ -225,10 +237,10 @@
             </fieldset>
 
             <div class="run-fields">
-              <div class="field" data-flow="balance-sync">
-                <label for="run-address">Wallet address on BSC</label>
+              <div class="field" data-flow="balance-sync opbnb-sync">
+                <label for="run-address">Wallet address</label>
                 <input id="run-address" name="address" type="text" value="0x000000000000000000000000000000000000dEaD" spellcheck="false" autocomplete="off" autocapitalize="off">
-                <p class="field-hint">Read-only. Any valid BSC address works.</p>
+                <p class="field-hint">Read-only. Any valid EVM address works.</p>
               </div>
               <div class="field" data-flow="agent-quote" hidden>
                 <label for="run-amount">BNB amount to quote</label>
@@ -259,7 +271,7 @@
             <footer class="board-foot" id="board-foot" aria-live="polite" hidden></footer>
             <div class="probe" id="probe">
               <div class="probe-head">
-                <span id="ip-hint">Comparing IPs shows your full IP on screen.</span>
+                <span id="ip-hint">Your IP stays hidden on screen.</span>
                 <div class="probe-actions">
                   <button class="btn" type="button" id="compare-button" aria-describedby="ip-hint">Compare IPs</button>
                   <button class="btn" type="button" id="probe-button" aria-description="Test direct access to BNB RPC without wallet data.">Try to bypass</button>
@@ -301,8 +313,8 @@
           <div>
             <h3 class="limits-subhead">What the checks cover</h3>
             <ul class="plain-list">
-              <li><strong>Application scope.</strong> Nymlane blocks direct calls in the app. Separate processes and native code require host-level controls.</li>
-              <li><strong>Browser checks.</strong> The page lists direct hosts and tests five ways to reach BNB RPC. These checks cover this page only.</li>
+              <li><strong>Application scope.</strong> Nymlane blocks direct calls within the app. It does not provide an OS firewall or cover other processes.</li>
+              <li><strong>Browser checks.</strong> The worker pins WebSocket connections to registered Nym entry gateways listed by validator.nymtech.net. The page tests five ways to reach BNB RPC directly.</li>
               <li><strong>Server checks.</strong> The independent monitor covers new TCP attempts. It excludes reused connections, UDP, QUIC and DNS lookups.</li>
               <li><strong>Tunnel setup.</strong> Nym connects directly to discover the network and reach its entry gateway. These connections can reopen during a run.</li>
             </ul>

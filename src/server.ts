@@ -12,13 +12,20 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import http from 'node:http';
+import { isIP } from 'node:net';
 import { extname, join, normalize, resolve } from 'node:path';
 import { isAddress, type Address, type Hex } from 'viem';
 import { runAgentQuote } from './bnb/flows/agent-quote.js';
 import { runBalanceSync } from './bnb/flows/balance-sync.js';
 import { BSC_MAINNET } from './bnb/chains.js';
+import { runOpbnbSync } from './bnb/flows/opbnb-sync.js';
 import { runTestnetTransfer } from './bnb/flows/testnet-transfer.js';
 import { TransportError } from './core/errors.js';
+import {
+  fetchNymDescribedNodes,
+  matchNymExitNodeFromPayload,
+  type NymExitNodeMatch,
+} from './core/nym-directory.js';
 import { getTunnelState } from '@nymproject/mix-fetch';
 import { ShieldedRuntime } from './core/runtime.js';
 import type { EgressEvent, FlowProgressEvent } from './core/types.js';
@@ -45,6 +52,8 @@ const RESTART_DELAY_MS = 30_000;
 const HEALTH_INTERVAL_MS = Number(process.env.NYMLANE_HEALTH_INTERVAL_MS ?? 30_000);
 const HEALTH_TIMEOUT_MS = 25_000;
 const MAX_HEALTH_FAILURES = 3;
+// The described-nodes JSON is ~2.5 MB and changes slowly, so one copy serves every visitor.
+const DIRECTORY_TTL_MS = 5 * 60_000;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -251,7 +260,12 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   }
 
   const flow = input.flow;
-  if (flow !== 'balance-sync' && flow !== 'agent-quote' && flow !== 'testnet-transfer') {
+  if (
+    flow !== 'balance-sync' &&
+    flow !== 'agent-quote' &&
+    flow !== 'opbnb-sync' &&
+    flow !== 'testnet-transfer'
+  ) {
     sendJson(res, 400, { error: 'Unknown flow.' });
     return;
   }
@@ -269,7 +283,7 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
   let address: Address | undefined;
   let amount: string | undefined;
   try {
-    if (flow === 'balance-sync') {
+    if (flow === 'balance-sync' || flow === 'opbnb-sync') {
       if (typeof input.address !== 'string' || !isAddress(input.address.trim(), { strict: false })) {
         throw new Error('Enter a 0x address with 40 hex characters.');
       }
@@ -339,6 +353,8 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
       result = await runBalanceSync({ address: address! }, { transport: rt.transport, progress });
     } else if (flow === 'agent-quote') {
       result = await runAgentQuote({ amountBnb: amount }, { transport: rt.transport, progress });
+    } else if (flow === 'opbnb-sync') {
+      result = await runOpbnbSync({ address: address! }, { transport: rt.transport, progress });
     } else {
       result = await runTestnetTransfer(
         {
@@ -368,6 +384,49 @@ async function handleRun(req: http.IncomingMessage, res: http.ServerResponse): P
     res.end();
     // A single failed run never restarts the process; it only triggers an early probe.
     if (transportFailed) setTimeout(() => void healthCheck(), 1_000);
+  }
+}
+
+let directoryCache: { at: number; payload: unknown } | null = null;
+let directoryLoading: Promise<unknown> | null = null;
+
+/**
+ * Public Nym directory, fetched at most once per TTL. `validator.nymtech.net` is a frozen tunnel
+ * host, so the egress guard lets this through; any other host would be refused (fail-closed).
+ */
+async function nymDirectory(): Promise<unknown> {
+  if (directoryCache && Date.now() - directoryCache.at < DIRECTORY_TTL_MS) return directoryCache.payload;
+  directoryLoading ??= fetchNymDescribedNodes()
+    .then((payload) => {
+      directoryCache = { at: Date.now(), payload };
+      return payload;
+    })
+    .finally(() => {
+      directoryLoading = null;
+    });
+  return directoryLoading;
+}
+
+/**
+ * The browser sends the exit address its mixnet echo returned, never its own. The address is
+ * matched in memory and is neither logged nor echoed back.
+ */
+async function handleExitNode(url: string | undefined, res: http.ServerResponse): Promise<void> {
+  const ip = new URL(url ?? '/', 'http://localhost').searchParams.get('ip') ?? '';
+  if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip) || isIP(ip) === 0) {
+    sendJson(res, 400, { error: 'Send ?ip= with an IPv4 or IPv6 address.' });
+    return;
+  }
+  try {
+    sendJson(res, 200, matchNymExitNodeFromPayload(ip, await nymDirectory()));
+  } catch (error) {
+    const body: NymExitNodeMatch = {
+      matched: false,
+      checkedAt: new Date().toISOString(),
+      totalNodesChecked: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    sendJson(res, 502, body);
   }
 }
 
@@ -466,6 +525,10 @@ const server = http.createServer((req, res) => {
     }
     if (path === '/api/run' && req.method === 'POST') {
       await handleRun(req, res);
+      return;
+    }
+    if (path === '/api/exit-node' && req.method === 'GET') {
+      await handleExitNode(req.url, res);
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {

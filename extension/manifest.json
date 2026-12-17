@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Nymlane Wallet",
   "description": "A BSC testnet wallet with local approvals and Nym mixnet routing.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minimum_chrome_version": "116",
   "permissions": ["offscreen", "storage"],
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },

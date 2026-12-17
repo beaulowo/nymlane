@@ -47,7 +47,7 @@ await build({
         const match = source.match(/var WorkerFactory = .*?createBase64WorkerFactory\('([A-Za-z0-9+/=]+)'.*?;/);
         if (!match?.[1]) throw new Error('Unexpected Nym worker format');
         const worker = Buffer.from(match[1], 'base64').toString('utf8');
-        const shim = workerShimSource('CHANNEL', { prefetch: true }).replace('"CHANNEL"', 'self.name');
+        const shim = workerShimSource('CHANNEL', { prefetch: true, pinGateways: true }).replace('"CHANNEL"', 'self.name');
         await writeFile(out + '/nym-worker.js', shim + '\n' + worker);
         return { contents: source.replace(match[0], `function WorkerFactory() {
           return new Worker('/nym-worker.js', { name: globalThis.nymlaneChannel });

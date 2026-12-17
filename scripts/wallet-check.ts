@@ -71,7 +71,7 @@ try {
   }
   await click('probe');
   await wait();
-  assert.equal((await page.innerText('#probes')).match(/ blocked/g)?.length, 5);
+  assert.equal((await page.innerText('#probes')).match(/ blocked/g)?.length, 6);
   await click('compare');
   await wait();
   const download = page.waitForEvent('download');

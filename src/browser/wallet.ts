@@ -598,7 +598,7 @@ el('probe').onclick = () => run('Testing five direct connections', async () => {
   const passed = checks.filter(c => c.blocked).length;
   text('probes', checks.map(c => c.api + (c.blocked ? ' blocked' : ' not verified')).join('\n'));
   if (passed !== checks.length) throw new Error('Some protections could not be verified.');
-  return 'All five direct connection tests were blocked.';
+  return `All ${checks.length} direct connection tests were blocked.`;
 });
 el('export').onclick = async () => {
   const report = extension && connected ? await callHost('evidence') : undefined;

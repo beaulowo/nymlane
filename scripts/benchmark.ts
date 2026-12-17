@@ -9,17 +9,54 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { performance } from 'node:perf_hooks';
 import type { Address, Hex } from 'viem';
-import { BSC_MAINNET, BSC_TESTNET } from '../src/bnb/chains.js';
+import { BSC_MAINNET, BSC_TESTNET, OPBNB_MAINNET } from '../src/bnb/chains.js';
 import { runAgentQuote } from '../src/bnb/flows/agent-quote.js';
 import { runBalanceSync } from '../src/bnb/flows/balance-sync.js';
+import { runOpbnbSync } from '../src/bnb/flows/opbnb-sync.js';
 import { runTestnetTransfer } from '../src/bnb/flows/testnet-transfer.js';
+import { runTestnetWbnbWrap } from '../src/bnb/flows/testnet-wbnb-wrap.js';
 import { DirectTransport } from '../src/core/direct-transport.js';
+import { lookupNymExitNode, type NymExitNodeMatch } from '../src/core/nym-directory.js';
 import { ShieldedRuntime } from '../src/core/runtime.js';
+import {
+  runMixDnsCheck,
+  runMixWebSocketNewHeads,
+  type MixDnsCheckItem,
+  type MixWsCheckResult,
+} from '../src/core/tri-transport.js';
 import type { EgressEvent, Transport } from '../src/core/types.js';
 
+// Captured before ShieldedRuntime installs its guard: the negative control needs a raw TCP
+// socket the guard never sees, so only the independent monitor can catch it.
+const rawNetConnect = net.connect;
+
 const ECHO_URL = 'https://api.ipify.org';
-const FLOW_IDS = ['balance-sync', 'agent-quote', 'testnet-transfer'] as const;
+const FLOW_IDS = [
+  'balance-sync',
+  'agent-quote',
+  'opbnb-sync',
+  'testnet-transfer',
+  'testnet-wbnb-wrap',
+] as const;
 type FlowId = (typeof FLOW_IDS)[number];
+const TESTNET_WRITE_FLOWS: readonly FlowId[] = ['testnet-transfer', 'testnet-wbnb-wrap'];
+const TRI_DNS_HOSTS = ['bsc-dataseed.bnbchain.org', 'opbnb-mainnet-rpc.bnbchain.org'];
+const TRI_WSS_URL = 'wss://bsc-rpc.publicnode.com';
+
+interface NegativeControl {
+  passed: boolean;
+  target: string;
+  caughtHost: string | null;
+  caughtPort: number | null;
+  caughtCount: number;
+  error?: string;
+}
+
+interface TriTransportEvidence {
+  mixDns: MixDnsCheckItem[];
+  mixWebSocket: MixWsCheckResult | null;
+  error?: string;
+}
 
 interface RunRecord {
   run: number;
@@ -35,19 +72,25 @@ Usage: tsx scripts/benchmark.ts [options]
 
 Options:
   --runs <n>               Measured runs per flow per route (default 3)
-  --flows <a,b>            Subset of flows (default all three)
-  --address <0x...>        Address for balance-sync (default 0x...dEaD)
+  --flows <a,b>            Subset of flows (default all five)
+  --address <0x...>        Address for balance-sync and opbnb-sync (default 0x...dEaD)
   --quote-amount <bnb>     Amount for agent-quote (default 1)
   --transfer-amount <tbnb> Value for testnet-transfer (default 0.00005)
+  --wrap-amount <tbnb>     Value for testnet-wbnb-wrap (default 0.00001, max 0.01)
+  --self-transfer          testnet-transfer sends to its own address (ignores NYMLANE_TESTNET_RECIPIENT)
+  --skip-tri-transport     Skip the mix-dns and mix-websocket checks
   --poll-interval <ms>     Receipt poll spacing for both routes (default 250)
-  --receipt-timeout <ms>   Receipt budget for testnet-transfer (default 240000)
+  --receipt-timeout <ms>   Receipt budget for testnet writes (default 240000)
   --out <path>             Evidence file (default evidence/benchmark-<ts>.json)
   --help                   Show this help
 
 Phases:
   1. baseline  DirectTransport only. Source-IP echo, then every flow direct.
   2. setup     A single ShieldedRuntime starts the Nym tunnel (timed separately).
-  3. app       In-process bypass self-test, then the same flows through mixnet only.
+  3. app       In-process bypass self-test, then the same flows through mixnet only,
+               then mix-dns and mix-websocket checks. App metrics are snapshotted here.
+  4. control   Negative control: one raw TCP socket to 127.0.0.1 that the monitor must catch.
+  5. teardown  The tunnel closes, then the mixnet exit IP is looked up in the public Nym directory.
 The shielded runtime never sees a clearnet transport.`;
 
 function loadLocalEnv(): void {
@@ -73,6 +116,55 @@ async function timed<T>(
   }
 }
 
+/**
+ * Opens one raw TCP socket to a local server, bypassing the guard on purpose. Passes only if the
+ * independent monitor records it as an app-phase violation. Run it after app metrics are copied.
+ */
+async function runNegativeControl(runtime: ShieldedRuntime, violationsBefore: number): Promise<NegativeControl> {
+  const server = http.createServer((_req, res) => res.end());
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', () => resolveListen());
+  });
+  const { port } = server.address() as net.AddressInfo;
+  const target = `127.0.0.1:${port}`;
+  let error: string | undefined;
+  try {
+    if (runtime.monitor.tunnelHosts.has('127.0.0.1')) {
+      error = '127.0.0.1 is a tunnel host, so a connection to it would not count as a bypass';
+    } else {
+      const socket = rawNetConnect({ host: '127.0.0.1', port });
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, 2_000);
+        const finish = () => {
+          clearTimeout(timer);
+          done();
+        };
+        socket.once('connect', finish);
+        socket.once('error', (socketError) => {
+          error = socketError.message;
+          finish();
+        });
+      });
+      // Let the net.client.socket subscriber record the attempt before the socket goes away.
+      await new Promise((wait) => setTimeout(wait, 50));
+      socket.destroy();
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((closed) => server.close(() => closed()));
+  }
+  const caught = runtime.monitor.violations.slice(violationsBefore);
+  return {
+    passed: caught.some((violation) => violation.host === '127.0.0.1' && violation.port === port),
+    target,
+    caughtHost: caught[0]?.host ?? null,
+    caughtPort: caught[0]?.port ?? null,
+    caughtCount: caught.length,
+    ...(error ? { error } : {}),
+  };
+}
+
 function parseIp(bodyText: string): string {
   const candidate = bodyText.trim();
   if (!/^[0-9a-fA-F:.]+$/.test(candidate) || candidate.length > 45) {
@@ -92,6 +184,9 @@ async function main(): Promise<number> {
       address: { type: 'string', default: '0x000000000000000000000000000000000000dEaD' },
       'quote-amount': { type: 'string', default: '1' },
       'transfer-amount': { type: 'string', default: '0.00005' },
+      'wrap-amount': { type: 'string', default: '0.00001' },
+      'self-transfer': { type: 'boolean', default: false },
+      'skip-tri-transport': { type: 'boolean', default: false },
       'poll-interval': { type: 'string', default: '250' },
       'receipt-timeout': { type: 'string', default: '240000' },
       out: { type: 'string' },
@@ -118,14 +213,21 @@ async function main(): Promise<number> {
   const address = parsed.values.address as Address;
   const quoteAmount = parsed.values['quote-amount']!;
   const transferAmount = parsed.values['transfer-amount']!;
+  const wrapAmount = parsed.values['wrap-amount']!;
+  const selfTransfer = parsed.values['self-transfer'] === true;
+  const skipTriTransport = parsed.values['skip-tri-transport'] === true;
   const pollIntervalMs = Number(parsed.values['poll-interval']);
   const receiptTimeoutMs = Number(parsed.values['receipt-timeout']);
   const privateKey = process.env.NYMLANE_TESTNET_PRIVATE_KEY as Hex | undefined;
-  const recipient = process.env.NYMLANE_TESTNET_RECIPIENT as Address | undefined;
+  // Self-transfer keeps the tBNB in the sender and spends only gas.
+  const recipient = selfTransfer
+    ? undefined
+    : (process.env.NYMLANE_TESTNET_RECIPIENT as Address | undefined);
 
-  if (selected.includes('testnet-transfer') && !privateKey) {
+  const writes = selected.filter((flow) => TESTNET_WRITE_FLOWS.includes(flow));
+  if (writes.length > 0 && !privateKey) {
     console.error(
-      'NYMLANE_TESTNET_PRIVATE_KEY is not set; testnet-transfer needs the disposable testnet key in .env.local',
+      `NYMLANE_TESTNET_PRIVATE_KEY is not set; ${writes.join(', ')} needs the disposable testnet key in .env.local`,
     );
     return 1;
   }
@@ -146,6 +248,18 @@ async function main(): Promise<number> {
         return runBalanceSync({ address }, { transport });
       case 'agent-quote':
         return runAgentQuote({ amountBnb: quoteAmount }, { transport });
+      case 'opbnb-sync':
+        return runOpbnbSync({ address }, { transport });
+      case 'testnet-wbnb-wrap':
+        return runTestnetWbnbWrap(
+          {
+            privateKey: privateKey!,
+            amountTbnb: wrapAmount,
+            pollIntervalMs,
+            receiptTimeoutMs,
+          },
+          { transport },
+        );
       case 'testnet-transfer':
         return runTestnetTransfer(
           {
@@ -338,9 +452,66 @@ async function main(): Promise<number> {
     }
   }
 
-  const appConnectionsDuringFlows = runtime.monitor.appConnections().length;
-  const finalSnapshot = runtime.snapshot();
+  let triTransport: TriTransportEvidence | null = null;
+  if (!skipTriTransport) {
+    // Same tunnel, same guard and monitor; a failure is recorded, never retried over clearnet.
+    triTransport = { mixDns: [], mixWebSocket: null };
+    try {
+      console.error(`[app] mix-dns: ${TRI_DNS_HOSTS.join(', ')}`);
+      triTransport.mixDns = await runMixDnsCheck(TRI_DNS_HOSTS);
+      console.error(`[app] mix-websocket: newHeads from ${TRI_WSS_URL}`);
+      triTransport.mixWebSocket = await runMixWebSocketNewHeads(TRI_WSS_URL, 2);
+    } catch (error) {
+      triTransport.error = error instanceof Error ? error.message : String(error);
+    }
+    const dnsOk = triTransport.mixDns.filter((item) => item.ok).length;
+    console.error(
+      `[app] tri-transport: mix-dns ${dnsOk}/${TRI_DNS_HOSTS.length}; mix-websocket ${
+        triTransport.mixWebSocket?.ok
+          ? `${triTransport.mixWebSocket.heads.length} head(s)`
+          : `FAILED: ${triTransport.mixWebSocket?.error ?? triTransport.error ?? 'not run'}`
+      }`,
+    );
+  }
+
+  // App-phase metrics are copied before the negative control adds its deliberate violation.
+  const cleanAppConnections = runtime.monitor.appConnections();
+  const cleanViolations = [...runtime.monitor.violations];
+  const cleanBlockedAttempts = [...runtime.blockedAttempts];
+  const appConnectionsDuringFlows = cleanAppConnections.length;
+
+  console.error('[control] negative control: raw TCP to 127.0.0.1 outside the guard');
+  let negativeControl: NegativeControl;
+  try {
+    negativeControl = await runNegativeControl(runtime, cleanViolations.length);
+  } catch (error) {
+    negativeControl = {
+      passed: false,
+      target: '127.0.0.1',
+      caughtHost: null,
+      caughtPort: null,
+      caughtCount: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  console.error(
+    `[control] negative control ${negativeControl.passed ? 'PASS' : 'FAIL'}: monitor caught ${negativeControl.caughtCount} violation(s) for ${negativeControl.target}`,
+  );
   await runtime.close().catch(() => {});
+
+  // After teardown, so this clearnet directory read never counts as app-phase traffic.
+  let exitNodeMatch: NymExitNodeMatch | null = null;
+  if (echoMixnet.ok && typeof echoMixnet.ip === 'string') {
+    console.error('[teardown] looking up the mixnet exit IP in the public Nym directory');
+    exitNodeMatch = await lookupNymExitNode(echoMixnet.ip);
+    console.error(
+      `[teardown] exit node ${
+        exitNodeMatch.matched
+          ? `matched node ${exitNodeMatch.nodeId ?? '?'} (${exitNodeMatch.location ?? 'unknown location'})`
+          : `not matched${exitNodeMatch.error ? `: ${exitNodeMatch.error}` : ''}`
+      } among ${exitNodeMatch.totalNodesChecked} nodes`,
+    );
+  }
 
   const finishedAt = new Date().toISOString();
   const evidence = {
@@ -361,10 +532,17 @@ async function main(): Promise<number> {
       quoteAmount,
       transferAmount,
       transferRecipient: recipient ?? null,
+      selfTransfer,
+      wrapAmount,
       pollIntervalMs,
       receiptTimeoutMs,
       echoService: ECHO_URL,
-      directRpc: { mainnet: BSC_MAINNET.rpcUrl, testnet: BSC_TESTNET.rpcUrl },
+      directRpc: {
+        mainnet: BSC_MAINNET.rpcUrl,
+        testnet: BSC_TESTNET.rpcUrl,
+        opbnb: OPBNB_MAINNET.rpcUrl,
+      },
+      triTransport: skipTriTransport ? null : { dnsHosts: TRI_DNS_HOSTS, wssUrl: TRI_WSS_URL },
     },
     tunnel,
     echo: {
@@ -374,6 +552,7 @@ async function main(): Promise<number> {
         typeof echoDirect.ip === 'string' &&
         typeof echoMixnet.ip === 'string' &&
         echoDirect.ip !== echoMixnet.ip,
+      exitNodeMatch,
     },
     bypass: {
       node: process.versions.node,
@@ -381,10 +560,12 @@ async function main(): Promise<number> {
       blockedCount: selfTestBlocked,
       passed: selfTestPassed,
       appConnectionsAfterSelfTest: appConnectionsDuringFlows,
-      appConnections: finalSnapshot.connections.filter((c) => c.phase === 'app'),
-      violations: finalSnapshot.violations,
-      blockedAttempts: finalSnapshot.blockedAttempts,
+      appConnections: cleanAppConnections,
+      violations: cleanViolations,
+      blockedAttempts: cleanBlockedAttempts,
+      negativeControl,
     },
+    triTransport,
     flows: selected.map((flow) => ({
       id: flow,
       direct: directRuns[flow] ?? [],
@@ -408,7 +589,7 @@ async function main(): Promise<number> {
   ]);
   console.error(`[done] evidence written to ${outPath}`);
   console.error(
-    `[done] self-test ${selfTestPassed ? 'PASS' : 'FAIL'}; app connections ${appConnectionsDuringFlows}; violations ${finalSnapshot.violations.length}; failed runs ${failedRuns.length}`,
+    `[done] self-test ${selfTestPassed ? 'PASS' : 'FAIL'}; negative control ${negativeControl.passed ? 'PASS' : 'FAIL'}; app connections ${appConnectionsDuringFlows}; violations ${cleanViolations.length}; failed runs ${failedRuns.length}`,
   );
   if (failedRuns.length > 0) console.error(`[done] failed: ${failedRuns.join(', ')}`);
   return 0;

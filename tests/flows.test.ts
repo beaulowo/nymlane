@@ -14,7 +14,13 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { FlowError, TransportError } from '../src/core/errors.js';
-import { BSC_MAINNET, BSC_TESTNET, BSC_TOKENS, PANCAKE_V2_ROUTER } from '../src/bnb/chains.js';
+import {
+  BSC_MAINNET,
+  BSC_TESTNET,
+  BSC_TOKENS,
+  DEFILLAMA_BNB_PRICE_URL,
+  PANCAKE_V2_ROUTER,
+} from '../src/bnb/chains.js';
 import { runAgentQuote } from '../src/bnb/flows/agent-quote.js';
 import { runBalanceSync } from '../src/bnb/flows/balance-sync.js';
 import { runTestnetTransfer } from '../src/bnb/flows/testnet-transfer.js';
@@ -146,33 +152,59 @@ describe('balance-sync flow', () => {
 });
 
 describe('agent-quote flow', () => {
-  it('quotes BNB->USDT and BNB->CAKE plus gas price in one batch', async () => {
-    const transport = rpcTransport((items) =>
-      items.map((item) => {
-        if (item.method === 'eth_blockNumber') {
-          return { jsonrpc: '2.0', id: item.id, result: '0x65' };
-        }
-        if (item.method === 'eth_gasPrice') {
-          return { jsonrpc: '2.0', id: item.id, result: '0x2faf080' };
-        }
-        const call = item.params[0] as { to: string; data: string };
-        expect(call.to).toBe(PANCAKE_V2_ROUTER);
-        const isUsdtLeg = call.data.toLowerCase().includes(BSC_TOKENS.USDT.address.slice(2));
-        const quote = isUsdtLeg
-          ? [10n ** 18n, 430n * 10n ** 18n]
-          : [10n ** 18n, 318n * 10n ** 18n];
-        return { jsonrpc: '2.0', id: item.id, result: amountsOutResult(quote) };
-      }),
-    );
+  const bscQuoteRpcHandler = (items: RpcRequestItem[]) =>
+    items.map((item) => {
+      if (item.method === 'eth_blockNumber') {
+        return { jsonrpc: '2.0', id: item.id, result: '0x65' };
+      }
+      if (item.method === 'eth_gasPrice') {
+        return { jsonrpc: '2.0', id: item.id, result: '0x2faf080' };
+      }
+      const call = item.params[0] as { to: string; data: string };
+      expect(call.to).toBe(PANCAKE_V2_ROUTER);
+      const isUsdtLeg = call.data.toLowerCase().includes(BSC_TOKENS.USDT.address.slice(2));
+      const quote = isUsdtLeg
+        ? [10n ** 18n, 430n * 10n ** 18n]
+        : [10n ** 18n, 318n * 10n ** 18n];
+      return { jsonrpc: '2.0', id: item.id, result: amountsOutResult(quote) };
+    });
+
+  it('quotes BNB->USDT and BNB->CAKE plus gas price and DeFiLlama BNB/USD over mixnet', async () => {
+    const transport = new FakeTransport((url, init) => {
+      if (url === DEFILLAMA_BNB_PRICE_URL) {
+        return jsonResult({
+          coins: {
+            'coingecko:binancecoin': {
+              price: 612.45,
+              timestamp: 1735689600,
+            },
+          },
+        });
+      }
+      return jsonResult(bscQuoteRpcHandler(parseRpcBatch(init)));
+    });
 
     const result = await runAgentQuote(
       { amountBnb: '1' },
       { transport },
     );
 
-    expect(transport.requests).toHaveLength(1);
-    expect(transport.requests[0]!.url).toBe(BSC_MAINNET.rpcUrl);
-    const items = parseRpcBatch(transport.requests[0]!.init);
+    expect(transport.requests).toHaveLength(2);
+    const rpcReq = transport.requests.find((request) => request.url === BSC_MAINNET.rpcUrl);
+    const spotReq = transport.requests.find((request) => request.url === DEFILLAMA_BNB_PRICE_URL);
+    expect(rpcReq).toBeDefined();
+    expect(spotReq).toBeDefined();
+    expect(spotReq!.init).toEqual({
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      timeoutMs: 45_000,
+    });
+    expect(spotReq!.meta).toEqual({
+      flowId: 'agent-quote',
+      step: 'api:defillama-bnb-usd',
+    });
+
+    const items = parseRpcBatch(rpcReq!.init);
     expect(items.map((item) => item.method)).toEqual([
       'eth_blockNumber',
       'eth_gasPrice',
@@ -197,6 +229,11 @@ describe('agent-quote flow', () => {
       gasPriceWei: '50000000',
       gasPriceGwei: '0.05',
       router: PANCAKE_V2_ROUTER,
+      spotPriceUsd: {
+        source: 'coins.llama.fi',
+        priceUsd: 612.45,
+        timestamp: 1735689600,
+      },
     });
     expect(result.quotes.map((quote) => [quote.pair, quote.amountOutFormatted])).toEqual([
       ['BNB/USDT', '430'],
@@ -209,6 +246,71 @@ describe('agent-quote flow', () => {
     });
   });
 
+  it('omits the DeFiLlama spot price call when includeSpotApi is false', async () => {
+    const transport = rpcTransport(bscQuoteRpcHandler);
+
+    const result = await runAgentQuote(
+      { amountBnb: '1', includeSpotApi: false },
+      { transport },
+    );
+
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0]!.url).toBe(BSC_MAINNET.rpcUrl);
+    expect(result.spotPriceUsd).toBeUndefined();
+    expect(result.quotes[0]!.amountOutFormatted).toBe('430');
+  });
+
+  it('fails closed on DeFiLlama HTTP, malformed payload, or transport errors', async () => {
+    const makeTransport = (spotHandler: () => ReturnType<typeof jsonResult>) =>
+      new FakeTransport((url, init) => {
+        if (url === DEFILLAMA_BNB_PRICE_URL) return spotHandler();
+        return jsonResult(bscQuoteRpcHandler(parseRpcBatch(init)));
+      });
+
+    await expect(
+      runAgentQuote(
+        { amountBnb: '1' },
+        { transport: makeTransport(() => jsonResult({ error: 'unavailable' }, 503)) },
+      ),
+    ).rejects.toBeInstanceOf(FlowError);
+
+    await expect(
+      runAgentQuote(
+        { amountBnb: '1' },
+        { transport: makeTransport(() => jsonResult('not-json', 200)) },
+      ),
+    ).rejects.toBeInstanceOf(FlowError);
+
+    await expect(
+      runAgentQuote(
+        { amountBnb: '1' },
+        { transport: makeTransport(() => jsonResult({ coins: {} })) },
+      ),
+    ).rejects.toBeInstanceOf(FlowError);
+
+    await expect(
+      runAgentQuote(
+        { amountBnb: '1' },
+        {
+          transport: makeTransport(() =>
+            jsonResult({ coins: { 'coingecko:binancecoin': { price: 0, timestamp: 1735689600 } } }),
+          ),
+        },
+      ),
+    ).rejects.toBeInstanceOf(FlowError);
+
+    await expect(
+      runAgentQuote(
+        { amountBnb: '1' },
+        {
+          transport: makeTransport(() => {
+            throw new TransportError('mixnet timeout', 'coins.llama.fi');
+          }),
+        },
+      ),
+    ).rejects.toBeInstanceOf(TransportError);
+  });
+
   it('supports fractional amounts and rejects zero or malformed amounts before any request', async () => {
     const transport = new FakeTransport(() => jsonResult([]));
     for (const amountBnb of ['0', '-1', 'abc', '']) {
@@ -216,24 +318,32 @@ describe('agent-quote flow', () => {
     }
     expect(transport.requests).toHaveLength(0);
 
-    const half = rpcTransport((items) =>
-      items.map((item) => {
-        if (item.method === 'eth_blockNumber') {
-          return { jsonrpc: '2.0', id: item.id, result: '0x1' };
-        }
-        if (item.method === 'eth_gasPrice') {
-          return { jsonrpc: '2.0', id: item.id, result: '0x1' };
-        }
-        return {
-          jsonrpc: '2.0',
-          id: item.id,
-          result: amountsOutResult([parseEther('0.5'), parseEther('215')]),
-        };
-      }),
-    );
+    const half = new FakeTransport((url, init) => {
+      if (url === DEFILLAMA_BNB_PRICE_URL) {
+        return jsonResult({
+          coins: { 'coingecko:binancecoin': { price: 430, timestamp: 1735689600 } },
+        });
+      }
+      return jsonResult(
+        parseRpcBatch(init).map((item) => {
+          if (item.method === 'eth_blockNumber') {
+            return { jsonrpc: '2.0', id: item.id, result: '0x1' };
+          }
+          if (item.method === 'eth_gasPrice') {
+            return { jsonrpc: '2.0', id: item.id, result: '0x1' };
+          }
+          return {
+            jsonrpc: '2.0',
+            id: item.id,
+            result: amountsOutResult([parseEther('0.5'), parseEther('215')]),
+          };
+        }),
+      );
+    });
     const result = await runAgentQuote({ amountBnb: '0.5' }, { transport: half });
     expect(result.quotes[0]!.amountInRaw).toBe(parseEther('0.5').toString());
     expect(result.quotes[0]!.amountOutFormatted).toBe(formatUnits(parseEther('215'), 18));
+    expect(result.spotPriceUsd?.priceUsd).toBe(430);
   });
 });
 

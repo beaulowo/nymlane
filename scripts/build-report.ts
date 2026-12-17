@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { NymExitNodeMatch } from '../src/core/nym-directory.js';
 import { OUTBOUND_FLOW_CATALOG, SUPPORT_FLOWS, USER_FLOWS, userFlowById } from '../src/core/registry.js';
+import type { MixDnsCheckItem, MixWsCheckResult } from '../src/core/tri-transport.js';
 
 interface RunRecord {
   run: number;
@@ -28,6 +30,21 @@ interface EchoSide {
   error?: string;
 }
 
+interface NegativeControl {
+  passed: boolean;
+  target: string;
+  caughtHost: string | null;
+  caughtPort: number | null;
+  caughtCount: number;
+  error?: string;
+}
+
+interface TriTransportEvidence {
+  mixDns: MixDnsCheckItem[];
+  mixWebSocket: MixWsCheckResult | null;
+  error?: string;
+}
+
 interface Evidence {
   schemaVersion: number;
   tool: string;
@@ -49,10 +66,18 @@ interface Evidence {
     pollIntervalMs: number;
     receiptTimeoutMs: number;
     echoService: string;
-    directRpc: { mainnet: string; testnet: string };
+    directRpc: { mainnet: string; testnet: string; opbnb?: string };
+    selfTransfer?: boolean;
+    wrapAmount?: string;
   };
   tunnel: { setupMs: number | null; state: string | null; hosts: string[] };
-  echo: { direct: EchoSide; mixnet: EchoSide; addressesDiffer: boolean };
+  echo: {
+    direct: EchoSide;
+    mixnet: EchoSide;
+    addressesDiffer: boolean;
+    /** Older evidence files predate the directory check. */
+    exitNodeMatch?: NymExitNodeMatch | null;
+  };
   bypass: {
     node: string;
     attempts: BypassAttempt[];
@@ -62,7 +87,9 @@ interface Evidence {
     appConnections: Array<{ phase: string; host: string; port: number; at: string }>;
     violations: Array<{ phase: string; host: string; port: number; at: string; action: string }>;
     blockedAttempts: Array<{ api: string; destination: string; at: string }>;
+    negativeControl?: NegativeControl;
   };
+  triTransport?: TriTransportEvidence | null;
   flows: Array<{ id: string; direct: RunRecord[]; mixnet: RunRecord[] }>;
   egress: {
     direct: Array<{ route: string; host: string; durationMs: number; status: number | null; ok: boolean }>;
@@ -186,6 +213,7 @@ function renderFlowOutput(flowId: string, result: Record<string, unknown> | null
   }
   if (flowId === 'agent-quote') {
     const quotes = (result.quotes as Array<Record<string, unknown>>) ?? [];
+    const spot = result.spotPriceUsd as Record<string, unknown> | undefined;
     return [
       `- **Chain:** ${String(result.chain)} (chain ${String(result.chainId)}) at block ${String(result.blockNumber)}`,
       `- **Gas price:** ${String(result.gasPriceGwei)} gwei`,
@@ -193,6 +221,38 @@ function renderFlowOutput(flowId: string, result: Record<string, unknown> | null
         const out = quote.tokenOut as Record<string, unknown>;
         return `- **${String(quote.pair)}:** ${String(quote.amountInFormatted)} BNB → ${fmtToken(String(quote.amountOutFormatted))} ${String(out.symbol)} (PancakeSwap V2 Router \`${String(result.router)}\`)`;
       }),
+      ...(spot
+        ? [
+            `- **DeFiLlama BNB/USD:** $${fmtToken(String(spot.priceUsd), 2)} (\`${String(spot.source)}\` API over the mixnet, price time ${new Date(Number(spot.timestamp) * 1000).toISOString()})`,
+          ]
+        : []),
+    ];
+  }
+  if (flowId === 'opbnb-sync') {
+    const native = result.native as Record<string, unknown>;
+    const wbnb = result.wbnb as Record<string, unknown>;
+    return [
+      `- **Address:** \`${String(result.address)}\` on **${String(result.chain)}** (chain ${String(result.chainId)})`,
+      `- **Block:** ${String(result.blockNumber)} · **Gas price:** ${String(result.gasPriceGwei)} gwei`,
+      `- **BNB:** ${fmtToken(String(native.formatted))} BNB`,
+      `- **WBNB** (predeploy \`${String(wbnb.address)}\`): ${fmtToken(String(wbnb.formatted))}`,
+      `- **Multicall3:** \`${String(result.multicall3)}\` aggregate3, ${result.multicall3Verified ? 'both subcalls succeeded' : 'not verified'}`,
+    ];
+  }
+  if (flowId === 'testnet-wbnb-wrap') {
+    const value = result.value as Record<string, unknown>;
+    const fee = result.fee as Record<string, unknown>;
+    const before = result.wbnbBefore as Record<string, unknown>;
+    const after = result.wbnbAfter as Record<string, unknown>;
+    const delta = result.wbnbDelta as Record<string, unknown>;
+    return [
+      `- **Status:** ${String(result.status)} · **Chain:** ${String(result.chain)} (chain ${String(result.chainId)})`,
+      `- **Transaction:** [\`${String(result.transactionHash)}\`](${String(result.explorerUrl)})`,
+      `- **Call:** \`${String(result.contract)}\`.${String(result.method)} from \`${String(result.from)}\` with ${String(value.formatted)} ${String(value.symbol)}`,
+      `- **Block:** ${String(result.blockNumber)} · **Nonce:** ${String(result.nonce)} · **Broadcast:** ${String(result.broadcast)} · **Receipt polls:** ${String(result.polls)}`,
+      `- **Deposit event:** ${result.depositEventVerified ? 'verified in the receipt logs' : 'missing'}`,
+      `- **WBNB balance:** ${fmtToken(String(before.formatted), 8)} → ${fmtToken(String(after.formatted), 8)} (delta +${String(delta.formatted)} WBNB)`,
+      `- **Fee:** ${String(fee.formatted)} ${String(fee.symbol)} (${String(result.gasUsed)} gas @ ${String(result.effectiveGasPriceGwei)} gwei)`,
     ];
   }
   if (flowId === 'testnet-transfer') {
@@ -252,6 +312,7 @@ interface BrowserEvidence {
   flows: Record<string, BrowserFlowRun[]>;
   ip: { siteSees?: string | null; mixnetExit?: string | null; durationMs?: number; error?: string };
   probes: Array<{ api: string; target: string; blocked: boolean; guard: boolean; csp: boolean }>;
+  page?: { pinnedGatewayCount?: number; workerBlocked?: unknown[] };
 }
 
 function browserWire(b: BrowserEvidence) {
@@ -284,6 +345,8 @@ function browserJson(b: BrowserEvidence, file: string) {
     },
     wire: browserWire(b),
     probes: b.probes,
+    pinnedGatewayCount: b.page?.pinnedGatewayCount ?? null,
+    workerBlockedCount: b.page?.workerBlocked?.length ?? null,
   };
 }
 
@@ -292,8 +355,9 @@ function renderBrowserSection(b: BrowserEvidence, file: string): string[] {
   const j = browserJson(b, file);
   out.push('## 5. Browser mode');
   out.push('');
+  const flowLabels = Object.keys(b.flows).map((name) => `\`${name}\``).join(', ');
   out.push(
-    `The same \`balance-sync\` and \`agent-quote\` flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected ${b.startedAt} → ${b.finishedAt} in headless ${b.browser.match(/(Headless)?Chrome\/[\d.]+/)?.[0] ?? 'Chrome'} by \`scripts/browser-evidence.ts\` from \`${file}\`.`,
+    `The same ${flowLabels} flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected ${b.startedAt} → ${b.finishedAt} in headless ${b.browser.match(/(Headless)?Chrome\/[\d.]+/)?.[0] ?? 'Chrome'} by \`scripts/browser-evidence.ts\` from \`${file}\`.`,
   );
   out.push('');
   out.push(Object.entries(b.checks).map(([name, pass]) => `\`${name}\` ${pass ? '✓' : '✗'}`).join(' · '));
@@ -340,10 +404,10 @@ function renderBrowserSection(b: BrowserEvidence, file: string): string[] {
   out.push('');
   out.push(`Tunnel setup in the browser: **${fmtMs(b.setup.setupMs)}** (WASM load, topology, gateway registration, exit selection). Not included below.`);
   out.push('');
-  out.push('| Flow | Runs | Mixnet time per run | Median |');
+  out.push('| Flow | Runs | Wall time per run (mixnet) | Median |');
   out.push('| --- | ---: | --- | ---: |');
   for (const [id, list] of Object.entries(j.flows)) {
-    const samples = list.filter((r) => r.ok && r.mixnetMs !== null).map((r) => r.mixnetMs as number);
+    const samples = list.filter((r) => r.ok && typeof r.wallMs === 'number').map((r) => r.wallMs);
     out.push(`| \`${id}\` | ${list.length} | ${samples.map(fmtMs).join(', ') || '—'} | ${fmtMs(median(samples))} |`);
   }
   out.push('');
@@ -359,13 +423,19 @@ function renderBrowserSection(b: BrowserEvidence, file: string): string[] {
     '3. **Page guard** (`src/browser/page-guard.ts`): cross-origin `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` throw before the browser is asked.',
   );
   out.push(
-    '4. **Worker shim** (`src/browser/worker-shim.ts`): prepended to the Nym worker before its code runs; records every connection it opens and refuses HTTP(S) outside the Nym API.',
+    '4. **Worker shim** (`src/browser/worker-shim.ts`): prepended to the Nym worker before its code runs; records every connection it opens, refuses HTTP(S) outside the Nym API, and pins WebSockets to entry gateways registered in the public Nym directory (`validator.nymtech.net`), host and port.',
   );
+  if (typeof j.pinnedGatewayCount === 'number') {
+    out.push('');
+    out.push(
+      `Gateway pinning in this run: **${j.pinnedGatewayCount}** registered Nym gateway hosts loaded; worker connections refused: **${j.workerBlockedCount ?? 0}**.`,
+    );
+  }
   out.push('');
   out.push('### Limits of browser mode');
   out.push('');
   out.push(
-    '- `wss:` stays open for the worker because entry gateways are ordinary Nym nodes on arbitrary hosts. A BNB WebSocket RPC from the worker would pass the CSP; the worker shim records it, and Nymlane\'s flows never open one.',
+    '- The CSP keeps `wss:` open because entry gateways are ordinary Nym nodes on arbitrary hosts. The worker shim narrows it to gateways registered in the Nym directory, so a BNB WebSocket RPC or an unregistered host is refused inside the worker. A registered gateway is still a third-party node.',
   );
   out.push(
     '- This site sees the visitor\'s IP when it serves the page, and the entry gateway sees it when the tunnel connects. Neither sees the RPC payloads; the RPC provider sees the Nym exit\'s address.',
@@ -432,9 +502,16 @@ async function main(): Promise<number> {
     evidence.bypass.appConnections.length === 0;
   const allAppEgressMixnet = evidence.egress.mixnet.every((event) => event.route === 'mixnet');
   const allDirectEgressClearnet = evidence.egress.direct.every((event) => event.route === 'clearnet');
+  const exitNodeMatch = evidence.echo.exitNodeMatch ?? null;
+  const negativeControl = evidence.bypass.negativeControl ?? null;
+  const triTransport = evidence.triTransport ?? null;
   const checks = {
+    // Kept for older dashboard builds; it now covers every user flow.
     allThreeFlowsMeasured: allFlowsComplete,
+    allFlowsMeasured: allFlowsComplete,
     sourceIpsDiffer: echoOk,
+    exitNodeVerified: exitNodeMatch?.matched === true,
+    negativeControlPassed: negativeControl?.passed === true,
     bypassSelfTestPassed: evidence.bypass.passed === true,
     noViolations: evidence.bypass.violations.length === 0,
     noAppPhaseNativeConnections: evidence.bypass.appConnections.length === 0,
@@ -444,7 +521,11 @@ async function main(): Promise<number> {
   if (browser) {
     (checks as Record<string, boolean>).browserMode = Object.values(browser.checks).every(Boolean);
   }
-  const status = Object.values(checks).every(Boolean) ? 'PASS' : 'INCOMPLETE';
+  // A dual-homed exit can use an IP absent from the public directory.
+  const requiredPass = Object.entries(checks)
+    .filter(([key]) => key !== 'exitNodeVerified')
+    .every(([, passed]) => passed);
+  const status = requiredPass ? 'PASS' : 'INCOMPLETE';
 
   const directHosts = [...new Set(evidence.egress.direct.map((event) => event.host))].sort();
   const mixnetHosts = [...new Set(evidence.egress.mixnet.map((event) => event.host))].sort();
@@ -509,7 +590,7 @@ async function main(): Promise<number> {
     );
   }
   lines.push('');
-  lines.push('### Clearnet flows and benchmark-only flows');
+  lines.push('### Support flows: Nym control, benchmark and website');
   lines.push('');
   lines.push('| Flow | Kind | Route | Destination | Reason / purpose |');
   lines.push('| --- | --- | --- | --- | --- |');
@@ -561,11 +642,39 @@ async function main(): Promise<number> {
   lines.push('');
   lines.push(`**Addresses differ: ${evidence.echo.addressesDiffer ? 'yes' : 'no'}**`);
   lines.push('');
+  lines.push('### Nym Validator Directory Exit Match');
+  lines.push('');
+  if (!exitNodeMatch) {
+    lines.push('Not checked in this evidence file (no mixnet echo, or the evidence predates the directory check).');
+  } else {
+    lines.push(
+      `After the tunnel closed, the unmasked mixnet echo address was compared with the \`ip_address\` lists of **${exitNodeMatch.totalNodesChecked}** nodes in the public Nym directory (\`validator.nymtech.net/api/v2/nym-nodes/described\`, checked ${exitNodeMatch.checkedAt}).`,
+    );
+    lines.push('');
+    if (exitNodeMatch.matched) {
+      lines.push('| Field | Value |');
+      lines.push('| --- | --- |');
+      lines.push('| Result | **matched a registered Nym node** |');
+      lines.push(`| Node ID | ${exitNodeMatch.nodeId ?? '—'} |`);
+      lines.push(`| Location | ${exitNodeMatch.location ?? '—'} |`);
+      lines.push(`| Ed25519 identity key | \`${exitNodeMatch.ed25519Key ?? '—'}\` |`);
+      lines.push(`| Declared exit roles | IPR ${exitNodeMatch.exitIpr ? 'yes' : 'no'} · NR ${exitNodeMatch.exitNr ? 'yes' : 'no'} |`);
+      lines.push(`| Masked exit address | \`${maskIp('mixnet')}\` |`);
+    } else {
+      lines.push(
+        `**No match**${exitNodeMatch.error ? ` (${escapeCell(exitNodeMatch.error)})` : ''}. An exit can egress from an address it does not announce, so a miss does not mean the request left the mixnet; the differing addresses above remain the routing proof.`,
+      );
+    }
+  }
+  lines.push('');
   lines.push(
     '- The direct address is the host\'s own clearnet IP. The mixnet address is the egress IP observed by the destination through the mixnet (the exit gateway\'s egress), so a different address proves the mixnet request did not leave from the host\'s clearnet address.',
   );
   lines.push(
     '- **Masking:** real addresses are withheld from this report and from `routing-report.json`; they appear only in the local, gitignored `evidence/` file. The report shows documentation ranges assigned by path (`203.0.113.0/24` direct, `198.51.100.0/24` mixnet) as Nym\'s routing-report checklist recommends.',
+  );
+  lines.push(
+    '- **Directory match:** the matched node is public Nym infrastructure, so its directory identity is published. The host\'s own address is never sent to the directory and stays masked.',
   );
   lines.push('');
 
@@ -614,6 +723,30 @@ async function main(): Promise<number> {
     }
     lines.push('');
   }
+  lines.push('### Negative Control (`CAUGHT_FAIL`)');
+  lines.push('');
+  lines.push(
+    'A detector that never fires proves nothing, so after the app metrics above were recorded the benchmark opened one raw TCP socket to a local server with `net.connect` captured before the guard was installed. The guard cannot see it; the independent `net.client.socket` monitor must record it as a violation. The expected outcome is a caught failure.',
+  );
+  lines.push('');
+  if (!negativeControl) {
+    lines.push('Not run in this evidence file.');
+  } else {
+    const caught =
+      negativeControl.caughtCount > 0
+        ? `${negativeControl.caughtCount} violation(s), first \`${negativeControl.caughtHost ?? '?'}:${negativeControl.caughtPort ?? '?'}\``
+        : 'no violation recorded';
+    lines.push('| Probe | Target | Expected | Observed | Result |');
+    lines.push('| --- | --- | --- | --- | --- |');
+    lines.push(
+      `| raw \`net.connect\` (unguarded) | \`${negativeControl.target}\` | \`CAUGHT_FAIL\`: monitor records an app-phase violation | ${caught}${negativeControl.error ? ` (${escapeCell(negativeControl.error)})` : ''} | ${negativeControl.passed ? 'PASS' : 'FAIL'} |`,
+    );
+    lines.push('');
+    lines.push(
+      '- This deliberate violation is excluded from the counts above, which were copied before the control ran. Loopback is used so the control sends nothing off the host.',
+    );
+  }
+  lines.push('');
   lines.push('### Limits of this check');
   lines.push('');
   lines.push(
@@ -624,6 +757,9 @@ async function main(): Promise<number> {
   );
   lines.push(
     '- Tunnel-host reuse is allowed during the app phase because the Nym SDK can refresh topology or reconnect its gateway. Those clearnet flows are enumerated in Part 1.',
+  );
+  lines.push(
+    '- Browser mode has no `net.client.socket`. There the worker shim pins every worker WebSocket to an entry gateway registered in the public Nym directory (host and port), and Chrome DevTools Protocol records the wire from outside the page (Part 5).',
   );
   lines.push(
     '- The mixnet hides the user\'s IP from the destination; it does not encrypt what the destination sees in the request itself. The RPC provider still sees wallet addresses, quotes, and signed transactions in payloads, and can correlate by content and timing. The exit gateway sees destination hostnames and TLS protects payloads in transit.',
@@ -648,10 +784,10 @@ async function main(): Promise<number> {
   }
   lines.push('');
   lines.push(
-    `- **Method:** each sample is wall-clock time around one complete flow (\`performance.now()\`), including every RPC round trip and, for \`testnet-transfer\`, local signing, broadcast, receipt polling, and receipt verification. Direct and mixnet runs use identical inputs and parameters.`,
+    `- **Method:** each sample is wall-clock time around one complete flow (\`performance.now()\`), including every RPC round trip and, for the testnet writes, local signing, broadcast, receipt polling, and receipt verification. Direct and mixnet runs use identical inputs and parameters.`,
   );
   lines.push(
-    `- **Batching:** \`balance-sync\` and \`agent-quote\` each send one JSON-RPC batch over one mixnet HTTPS request, so their mixnet cost is dominated by a single round trip. \`testnet-transfer\` needs preflight, broadcast, and at least one receipt poll.`,
+    `- **Batching:** \`balance-sync\` and \`opbnb-sync\` each send one JSON-RPC batch over one mixnet HTTPS request. \`agent-quote\` sends its RPC batch and the DeFiLlama price request in parallel. \`testnet-transfer\` and \`testnet-wbnb-wrap\` need preflight, broadcast, and at least one receipt poll; the wrap also reads WBNB again after confirmation.`,
   );
   lines.push(
     `- **Receipt polling:** both routes poll every ${evidence.config.pollIntervalMs} ms with a ${evidence.config.receiptTimeoutMs} ms budget. A poll attempt over the mixnet can itself take seconds, so the transfer flow reflects real confirmation UX.`,
@@ -672,6 +808,34 @@ async function main(): Promise<number> {
     lines.push('');
   }
 
+  if (triTransport) {
+    lines.push('### Tri-transport checks: mix-dns & mix-websocket');
+    lines.push('');
+    lines.push(
+      'Run in the app phase on the same tunnel, guard and monitor as the flows. A failure is recorded here and never retried over clearnet; these checks do not gate the status.',
+    );
+    lines.push('');
+    lines.push('| Transport | Target | Result | Detail | Time |');
+    lines.push('| --- | --- | --- | --- | ---: |');
+    for (const item of triTransport.mixDns) {
+      lines.push(
+        `| mix-dns | \`${item.hostname}\` | ${item.ok ? 'PASS' : 'FAIL'} | ${item.ok ? `resolved to \`${item.resolvedIp}\`` : escapeCell(item.error ?? 'failed')} | ${fmtMs(item.durationMs)} |`,
+      );
+    }
+    const ws = triTransport.mixWebSocket;
+    if (ws) {
+      const heads = ws.heads.map((head) => `#${head.blockNumber} \`${head.blockHash.slice(0, 10)}…\``).join(', ');
+      lines.push(
+        `| mix-websocket | \`${ws.url}\` | ${ws.ok ? 'PASS' : 'FAIL'} | ${ws.heads.length} live \`newHeads\` block(s)${heads ? `: ${heads}` : ''}${ws.ok ? '' : ` (${escapeCell(ws.error ?? 'failed')})`} | ${fmtMs(ws.durationMs)} |`,
+      );
+    }
+    if (triTransport.error) {
+      lines.push('');
+      lines.push(`Tri-transport stopped early: ${escapeCell(triTransport.error)}`);
+    }
+    lines.push('');
+  }
+
   if (browser && browserPath) lines.push(...renderBrowserSection(browser, basename(browserPath)));
 
   // Reproduction
@@ -681,7 +845,7 @@ async function main(): Promise<number> {
   lines.push('npm install');
   lines.push('npm run verify');
   lines.push('# .env.local (gitignored): disposable BSC testnet-only key + recipient');
-  lines.push(`npm run benchmark -- --runs ${evidence.environment.runsPerFlow}`);
+  lines.push(`npm run benchmark -- --runs ${evidence.environment.runsPerFlow}${evidence.config.selfTransfer ? ' --self-transfer' : ''}`);
   lines.push(`npm run report -- --evidence evidence/${evidenceFile}`);
   lines.push('npm run cli -- flows');
   lines.push('# browser mode: build the bundle, serve, then drive headless Chrome');
@@ -699,7 +863,7 @@ async function main(): Promise<number> {
     '- On-chain address privacy is out of scope for this track; Nymlane protects network-layer linkage between the user\'s IP and BNB Chain RPC traffic.',
   );
   lines.push(
-    '- User flows are read-only on BSC mainnet. The only write flow is on BSC testnet (chain 97) with a disposable key and no mainnet funds.',
+    '- User flows are read-only on BSC mainnet and opBNB mainnet. The two write flows, `testnet-transfer` and `testnet-wbnb-wrap`, run on BSC testnet (chain 97) with a disposable key and no mainnet funds.',
   );
   lines.push(
     '- A hosted dashboard adds one clearnet leg by nature: the browser fetches the dashboard and calls its own API from the app origin (listed in Part 1). In server mode the sensitive leg, the Node runtime\'s RPC traffic, goes through the mixnet. In browser mode (Part 5) the visitor\'s own RPC traffic goes through a mixnet client in their browser.',
@@ -732,6 +896,7 @@ async function main(): Promise<number> {
         durationMs: evidence.echo.mixnet.durationMs ?? null,
       },
       different: evidence.echo.addressesDiffer,
+      exitNodeMatch,
     },
     bypass: {
       passed: evidence.bypass.passed,
@@ -742,7 +907,9 @@ async function main(): Promise<number> {
       violations: evidence.bypass.violations.length,
       blockedAttempts: evidence.bypass.blockedAttempts.length,
       tunnelHosts: evidence.tunnel.hosts,
+      negativeControl,
     },
+    triTransport,
     egress: {
       appRequests: evidence.egress.mixnet.length,
       appRoutes: [...new Set(evidence.egress.mixnet.map((event) => event.route))],
