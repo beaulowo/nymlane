@@ -310,7 +310,7 @@ interface BrowserEvidence {
   wire: Array<{ kind: string; host: string; outcome: string }>;
   setup: { setupMs: number; gatewayHost: string | null };
   flows: Record<string, BrowserFlowRun[]>;
-  ip: { siteSees?: string | null; mixnetExit?: string | null; durationMs?: number; error?: string };
+  ip: { siteSees?: string | null; mixnetExit?: string | null; durationMs?: number; exitNode?: NymExitNodeMatch | null; error?: string };
   probes: Array<{ api: string; target: string; blocked: boolean; guard: boolean; csp: boolean }>;
   page?: { pinnedGatewayCount?: number; workerBlocked?: unknown[] };
 }
@@ -342,6 +342,7 @@ function browserJson(b: BrowserEvidence, file: string) {
       siteSees: b.ip.siteSees ? maskIp('direct') : null,
       mixnetExit: b.ip.mixnetExit ? maskIp('mixnet') : null,
       differ: Boolean(b.ip.siteSees && b.ip.mixnetExit && b.ip.siteSees !== b.ip.mixnetExit),
+      exitNode: b.ip.exitNode ?? null,
     },
     wire: browserWire(b),
     probes: b.probes,
@@ -387,6 +388,19 @@ function renderBrowserSection(b: BrowserEvidence, file: string): string[] {
   out.push(`| \`api.ipify.org\` through the browser's mixnet client | \`${j.sourceIp.mixnetExit ?? '—'}\` |`);
   out.push('');
   out.push(`**Addresses differ: ${j.sourceIp.differ ? 'yes' : 'no'}**`);
+  if (j.sourceIp.exitNode) {
+    const n = j.sourceIp.exitNode;
+    out.push('');
+    if (n.matched) {
+      out.push(
+        `- **Nym exit node:** matched **Node #${n.nodeId}** (${n.location ?? 'unknown'}, \`${n.hostname ?? 'unnamed'}\`, Ed25519 \`${n.ed25519Key ?? 'n/a'}\`) among ${n.totalNodesChecked} described Nym nodes.`,
+      );
+    } else {
+      out.push(
+        `- **Nym exit node:** unmatched among ${n.totalNodesChecked} described Nym nodes${n.error ? ` (${n.error})` : ''}.`,
+      );
+    }
+  }
   out.push('');
   out.push('### Bypass probes');
   out.push('');

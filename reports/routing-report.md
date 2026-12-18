@@ -1,6 +1,6 @@
 # Nymlane Routing Report
 
-> Generated 2026-12-17T16:18:22.881Z from `benchmark-1797523130796.json` (evidence collected 2026-12-17T15:56:12.444Z → 2026-12-17T15:58:50.793Z).
+> Generated 2026-12-18T00:24:06.480Z from `benchmark-1797523130796.json` (evidence collected 2026-12-17T15:56:12.444Z → 2026-12-17T15:58:50.793Z).
 > Environment: Node.js 26.13.1 on darwin/arm64, 5 run(s) per flow per route.
 
 ## Status: **PASS**
@@ -215,7 +215,7 @@ Run in the app phase on the same tunnel, guard and monitor as the flows. A failu
 
 ## 5. Browser mode
 
-The same `balance-sync`, `agent-quote`, `opbnb-sync` flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected 2026-12-17T16:17:32.808Z → 2026-12-17T16:18:17.071Z in headless HeadlessChrome/159.0.0.0 by `scripts/browser-evidence.ts` from `browser-2026-12-17T16-17-32-808Z.json`.
+The same `balance-sync`, `agent-quote`, `opbnb-sync` flows, run inside a browser by the visitor's own Nym client (smolmix-wasm in a Web Worker). Collected 2026-12-18T00:23:09.064Z → 2026-12-18T00:23:59.541Z in headless HeadlessChrome/159.0.0.0 by `scripts/browser-evidence.ts` from `browser-2026-12-18T00-23-09-064Z.json`.
 
 `setup` ✓ · `flowsSucceeded` ✓ · `exitIpDiffers` ✓ · `probesBlocked` ✓ · `noDirectRpcOnWire` ✓
 
@@ -226,10 +226,10 @@ Recorded by Chrome DevTools Protocol from outside the page, so it covers the pag
 | Kind | Host | Outcome | Count |
 | --- | --- | --- | ---: |
 | http | `static.cloudflareinsights.com` | failed: csp | 1 |
-| http | `nymlane.0x39.tech` | status 200 | 13 |
+| http | `nymlane.0x39.tech` | status 200 | 14 |
 | http | `(blob: worker script)` | status 200 | 1 |
 | http | `validator.nymtech.net` | status 200 | 8 |
-| websocket | `nym-exit.ca07.bhsysmx.st:9001` | opened | 2 |
+| websocket | `nym-exit.ua12.bhsysmx.st:9001` | opened | 2 |
 | http | `bsc-dataseed.bnbchain.org` | failed: csp | 2 |
 
 - `failed: csp` means Chrome refused the connection before it left the browser. Rows for BNB hosts are the bypass probes below, not flow traffic.
@@ -243,6 +243,8 @@ Recorded by Chrome DevTools Protocol from outside the page, so it covers the pag
 | `api.ipify.org` through the browser's mixnet client | `198.51.100.0/24` |
 
 **Addresses differ: yes**
+
+- **Nym exit node:** matched **Node #1995** (HK, `nym-exit.hk.avril14th.org`, Ed25519 `BAtj3hwFMC5PsxdCXXqvy3asAEKCpVRX9pMuvufvhDAL`) among 904 described Nym nodes.
 
 ### Bypass probes
 
@@ -259,13 +261,13 @@ Each browser egress API is tried against a BNB RPC host twice: through the guard
 
 ### Latency
 
-Tunnel setup in the browser: **14,102 ms** (WASM load, topology, gateway registration, exit selection). Not included below.
+Tunnel setup in the browser: **16,667 ms** (WASM load, topology, gateway registration, exit selection). Not included below.
 
 | Flow | Runs | Wall time per run (mixnet) | Median |
 | --- | ---: | --- | ---: |
-| `balance-sync` | 3 | 671 ms, 1,484 ms, 696 ms | 696 ms |
-| `agent-quote` | 3 | 4,901 ms, 874 ms, 1,831 ms | 1,831 ms |
-| `opbnb-sync` | 3 | 6,195 ms, 1,560 ms, 1,620 ms | 1,620 ms |
+| `balance-sync` | 3 | 806 ms, 967 ms, 932 ms | 932 ms |
+| `agent-quote` | 3 | 6,028 ms, 936 ms, 868 ms | 936 ms |
+| `opbnb-sync` | 3 | 8,294 ms, 1,851 ms, 1,846 ms | 1,851 ms |
 
 ### Enforcement layers in the browser
 
@@ -274,7 +276,7 @@ Tunnel setup in the browser: **14,102 ms** (WASM load, topology, gateway registr
 3. **Page guard** (`src/browser/page-guard.ts`): cross-origin `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` throw before the browser is asked.
 4. **Worker shim** (`src/browser/worker-shim.ts`): prepended to the Nym worker before its code runs; records every connection it opens, refuses HTTP(S) outside the Nym API, and pins WebSockets to entry gateways registered in the public Nym directory (`validator.nymtech.net`), host and port.
 
-Gateway pinning in this run: **1364** registered Nym gateway hosts loaded; worker connections refused: **0**.
+Gateway pinning in this run: **1362** registered Nym gateway hosts loaded; worker connections refused: **0**.
 
 ### Limits of browser mode
 

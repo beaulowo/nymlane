@@ -1,6 +1,6 @@
 {
   "name": "nymlane",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Fail-closed Nym mixnet egress for BNB Chain wallets and agents, with a verifiable routing report.",
   "type": "module",
   "engines": {

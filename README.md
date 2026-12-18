@@ -1,5 +1,7 @@
 # Nymlane
 
+[![CI](https://github.com/beaulowo/nymlane/actions/workflows/ci.yml/badge.svg)](https://github.com/beaulowo/nymlane/actions/workflows/ci.yml)
+
 **Private network lane for BNB Chain wallets and agents.** Every RPC call, quote request, and signed transaction leaves through the Nym mixnet, or it does not leave at all.
 
 Track: **Nym — Network Privacy for Wallets, Apps and Agents** (BNB Privacy Hackathon).
@@ -9,6 +11,8 @@ Track: **Nym — Network Privacy for Wallets, Apps and Agents** (BNB Privacy Hac
 On the live site, `testnet-transfer` sends a real BSC testnet transaction from a demo-only wallet, at most once every 10 minutes across all visitors. The wallet sends 0.00005 tBNB to itself, so each run costs only gas.
 
 Nymlane is a TypeScript runtime and CLI that moves BNB Chain traffic through `@nymproject/mix-fetch` so the RPC provider cannot link a wallet's requests to the user's IP. The same flows also run in the browser, through a Nym client in a Web Worker, so a visitor's IP is hidden without installing anything. It is **fail-closed**: there is no clearnet fallback, independent diagnostics watch every new TCP socket, and every flow produces timestamped evidence for a routing report.
+
+![Nymlane v0.3.0 live routing report dashboard](docs/dashboard-v0.3.png)
 
 ## For judges: verify in 3 minutes
 
@@ -99,7 +103,7 @@ Use the SDK for read-only BSC mainnet access from Node.js (ESM, Node 22.17.x or 
 npm ci
 npm pack
 # In your own project:
-npm install /path/to/nymlane-0.1.0.tgz
+npm install /path/to/nymlane-0.3.0.tgz
 ```
 
 ```js

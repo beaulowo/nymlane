@@ -314,7 +314,7 @@
             <h3 class="limits-subhead">What the checks cover</h3>
             <ul class="plain-list">
               <li><strong>Application scope.</strong> Nymlane blocks direct calls within the app. It does not provide an OS firewall or cover other processes.</li>
-              <li><strong>Browser checks.</strong> The worker pins WebSocket connections to registered Nym entry gateways listed by validator.nymtech.net. The page tests five ways to reach BNB RPC directly.</li>
+              <li><strong>Browser checks.</strong> The worker pins WebSocket connections to registered Nym entry gateways listed by validator.nymtech.net. The page tests six ways to reach BNB RPC directly (including a Trojan :9001 WebSocket).</li>
               <li><strong>Server checks.</strong> The independent monitor covers new TCP attempts. It excludes reused connections, UDP, QUIC and DNS lookups.</li>
               <li><strong>Tunnel setup.</strong> Nym connects directly to discover the network and reach its entry gateway. These connections can reopen during a run.</li>
             </ul>

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-17T16:18:22.881Z",
+  "generatedAt": "2026-12-18T00:24:06.480Z",
   "status": "PASS",
   "checks": {
     "allThreeFlowsMeasured": true,
@@ -969,10 +969,10 @@
     }
   ],
   "browserMode": {
-    "evidenceFile": "browser-2026-12-17T16-17-32-808Z.json",
+    "evidenceFile": "browser-2026-12-18T00-23-09-064Z.json",
     "collectedAt": {
-      "startedAt": "2026-12-17T16:17:32.808Z",
-      "finishedAt": "2026-12-17T16:18:17.071Z"
+      "startedAt": "2026-12-18T00:23:09.064Z",
+      "finishedAt": "2026-12-18T00:23:59.541Z"
     },
     "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
     "checks": {
@@ -982,64 +982,75 @@
       "probesBlocked": true,
       "noDirectRpcOnWire": true
     },
-    "setupMs": 14102,
+    "setupMs": 16667,
     "flows": {
       "balance-sync": [
         {
           "ok": true,
-          "wallMs": 671,
-          "mixnetMs": 664
+          "wallMs": 806,
+          "mixnetMs": 803
         },
         {
           "ok": true,
-          "wallMs": 1484,
-          "mixnetMs": 1482
+          "wallMs": 967,
+          "mixnetMs": 966
         },
         {
           "ok": true,
-          "wallMs": 696,
-          "mixnetMs": 689
+          "wallMs": 932,
+          "mixnetMs": 931
         }
       ],
       "agent-quote": [
         {
           "ok": true,
-          "wallMs": 4901,
-          "mixnetMs": 5707
+          "wallMs": 6028,
+          "mixnetMs": 7137
         },
         {
           "ok": true,
-          "wallMs": 874,
-          "mixnetMs": 1591
+          "wallMs": 936,
+          "mixnetMs": 1798
         },
         {
           "ok": true,
-          "wallMs": 1831,
-          "mixnetMs": 2591
+          "wallMs": 868,
+          "mixnetMs": 1711
         }
       ],
       "opbnb-sync": [
         {
           "ok": true,
-          "wallMs": 6195,
-          "mixnetMs": 6193
+          "wallMs": 8294,
+          "mixnetMs": 8292
         },
         {
           "ok": true,
-          "wallMs": 1560,
-          "mixnetMs": 1560
+          "wallMs": 1851,
+          "mixnetMs": 1851
         },
         {
           "ok": true,
-          "wallMs": 1620,
-          "mixnetMs": 1619
+          "wallMs": 1846,
+          "mixnetMs": 1845
         }
       ]
     },
     "sourceIp": {
       "siteSees": "203.0.113.0/24",
       "mixnetExit": "198.51.100.0/24",
-      "differ": true
+      "differ": true,
+      "exitNode": {
+        "matched": true,
+        "checkedAt": "2026-12-18T00:23:59.082Z",
+        "totalNodesChecked": 904,
+        "nodeId": 1995,
+        "hostname": "nym-exit.hk.avril14th.org",
+        "location": "HK",
+        "ed25519Key": "BAtj3hwFMC5PsxdCXXqvy3asAEKCpVRX9pMuvufvhDAL",
+        "exitIpr": true,
+        "exitNr": true
+      }
     },
     "wire": [
       {
@@ -1052,7 +1063,7 @@
         "kind": "http",
         "host": "nymlane.0x39.tech",
         "outcome": "status 200",
-        "count": 13
+        "count": 14
       },
       {
         "kind": "http",
@@ -1068,7 +1079,7 @@
       },
       {
         "kind": "websocket",
-        "host": "nym-exit.ca07.bhsysmx.st:9001",
+        "host": "nym-exit.ua12.bhsysmx.st:9001",
         "outcome": "opened",
         "count": 2
       },
@@ -1129,7 +1140,7 @@
         "detail": "Guard refused; browser policy refused the raw API too."
       }
     ],
-    "pinnedGatewayCount": 1364,
+    "pinnedGatewayCount": 1362,
     "workerBlockedCount": 0
   }
 }
